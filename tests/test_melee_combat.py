@@ -194,6 +194,15 @@ class MeleeCombatTests(unittest.TestCase):
         self.assertEqual(follow_up.attacks[1]["defense"]["target"], 9)
         self.assertIn("feint:a:7", follow_up.state_delta.remove_conditions)
 
+    def test_failed_resistance_does_not_enlarge_or_cancel_feint_margin(self):
+        for skill, roll, expected in ((10, 13, 3), (20, 17, 3), (14, 13, 2), (15, 12, 0)):
+            with self.subTest(skill=skill, roll=roll):
+                r = self.engine.resolve(self.data(skill=15, maneuver="feint", feint_roll=12,
+                                                  feint_target_skill=skill, feint_target_roll=roll))
+                feint = next(item for item in r.pending_effects if item["kind"] == "feint")
+                self.assertEqual(feint["defense_penalty"], expected)
+                self.assertEqual(r.state_delta.add_conditions, [f"feint:a:{expected}"] if expected else [])
+
     def test_do_nothing_can_recover_from_stun_without_mutating_input(self):
         attacker = CombatantState(identifier="a", name="A", st=12, dx=12)
         attacker.stunned = True

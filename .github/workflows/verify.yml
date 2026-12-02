@@ -21,7 +21,7 @@ jobs:
           - runner: windows-2025
             target: Windows
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,6 +42,10 @@ jobs:
         name: Test and build on Windows
         shell: pwsh
         run: |
+          # Log the desktop negotiated by Tk; hosted runners do not guarantee
+          # the same resolution (or a foreground window) as a developer PC.
+          python -c "import tkinter as tk; r=tk.Tk(); r.update(); print('Tk', r.tk.call('info','patchlevel'), 'desktop', r.winfo_screenwidth(), r.winfo_screenheight(), 'max', r.maxsize(), 'scaling', r.tk.call('tk','scaling')); r.destroy()"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install --no-deps -r packaging/requirements-build.txt -r packaging/requirements-build-windows.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/build_archives.py

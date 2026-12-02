@@ -5,7 +5,7 @@ from tkinter import ttk
 import unittest
 from unittest.mock import patch
 
-from tests.tk_support import requires_tk
+from tests.tk_support import assert_visible_target, requires_tk
 from utils.gui_form_state import descendants
 from utils.gui_hub import session_window
 from utils.i18n import t
@@ -27,12 +27,8 @@ class CombatPrepLayoutTests(unittest.TestCase):
                     and widget.cget('text') == t(key))
 
     def _assert_keyboard_reveals(self, widget):
-        root = self.app.root
         widget.focus_force()
-        root.update()
-        x = widget.winfo_rootx() + widget.winfo_width() // 2
-        y = widget.winfo_rooty() + widget.winfo_height() // 2
-        self.assertIs(root.winfo_containing(x, y), widget)
+        assert_visible_target(self, widget)
 
     def test_large_font_actions_remain_reachable_in_both_languages(self):
         app = self.app

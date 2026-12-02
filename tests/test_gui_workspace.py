@@ -2,6 +2,7 @@ import tkinter as tk
 from tkinter import ttk
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from tests.tk_support import requires_tk
 from utils.gui_workspace import CatalogDialog, search_values, ResultComparison, record_details
@@ -51,7 +52,15 @@ class CatalogTests(unittest.TestCase):
             comparison.keep()
             box.delete('1.0', 'end')
             box.insert('1.0', 'Damage: 20')
-            comparison.show()
+            with patch.object(root, 'winfo_screenwidth', return_value=800), patch.object(
+                    root, 'winfo_screenheight', return_value=600):
+                comparison.show()
+            root.update()
+            window = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+            self.assertLessEqual(window.winfo_rootx() + window.winfo_width(), 800)
+            self.assertLessEqual(window.winfo_rooty() + window.winfo_height(), 600)
+            panes = next(w for w in window.winfo_children() if isinstance(w, ttk.Panedwindow))
+            self.assertTrue(all(window.nametowidget(pane).winfo_width() > 100 for pane in panes.panes()))
             self.assertEqual(comparison.saved, 'Damage: 10')
             self.assertEqual(box.get('1.0', 'end-1c'), 'Damage: 20')
         finally:

@@ -401,6 +401,10 @@ class UnitGuiTests(unittest.TestCase):
                     app._run_injury('resolve')
                 app.root.update()
                 self.assertIn(t('injury_state_mortal_wound'), app.injury_result_text.summary_label.cget('text'))
+                detail = app.injury_result_text.get('1.0', 'end-1c')
+                for kind in ('knockdown_and_stunning', 'death'):
+                    self.assertIn(t('injury_check_name_' + kind), detail)
+                self.assertNotIn('knockdown_and_stunning', detail)
                 self.assertFalse(target.incapacitated)
                 with patch('utils.gui_hub.messagebox.askyesno',return_value=True):
                     app._apply_injury_result()

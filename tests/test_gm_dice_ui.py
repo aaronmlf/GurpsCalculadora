@@ -230,6 +230,33 @@ class GMDiceGuiTests(unittest.TestCase):
             self.assertTrue(dialog.roll_button.winfo_viewable())
             dialog.destroy()
 
+    def test_edit_and_invalid_reroll_clear_old_check_and_contest_results(self):
+        app = self.app
+        for language in ('pt_BR', 'en_US'):
+            app._change_language(language)
+            for contest in (False, True):
+                with self.subTest(language=language, contest=contest):
+                    panel = app.gm_dice_panel
+                    dialog = panel.open_check(contest)
+                    dialog.targets[0].set('20')
+                    rolls = [(17, [5, 6, 6]), (10, [3, 3, 4])]
+                    with patch('utils.gm_dice_ui.roll_3d6', side_effect=rolls) as roller:
+                        dialog.roll_button.invoke()
+                        self.assertIn('-1', dialog.output['text'])
+                        self.assertNotIn('+3', dialog.output['text'])
+                        self.assertIn(contest, app.gm_dice_last_checks)
+                        dialog.targets[0].set('abc')
+                        self.assertEqual(dialog.output['text'], '')
+                        dialog.roll_button.invoke()
+                        self.assertTrue(dialog.error['text'])
+                        self.assertEqual(dialog.output['text'], '')
+                        self.assertNotIn(contest, app.gm_dice_last_checks)
+                        self.assertEqual(roller.call_count, 2 if contest else 1)
+                    dialog.destroy()
+                    reopened = panel.open_check(contest)
+                    self.assertEqual(reopened.output['text'], '')
+                    reopened.destroy()
+
     def test_save_error_keeps_completed_roll_and_can_retry_same_expression(self):
         app = self.app
         panel = app.gm_dice_panel

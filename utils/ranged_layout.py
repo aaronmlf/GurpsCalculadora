@@ -6,6 +6,50 @@ from utils.gui_form_state import InlineError
 from utils.i18n import get_i18n, t
 
 
+def scroll_body(parent, background):
+    """Build a width-fitted scrolling form; pack it separately from sticky actions."""
+    canvas = tk.Canvas(parent, background=background, highlightthickness=0)
+    scrollbar = ttk.Scrollbar(parent, command=canvas.yview)
+    scrollbar.pack(side='right', fill='y')
+    canvas.pack(side='left', fill='both', expand=True)
+    canvas.configure(yscrollcommand=scrollbar.set)
+    body = ttk.Frame(canvas, padding=10)
+    window = canvas.create_window(0, 0, anchor='nw', window=body)
+    body.bind('<Configure>', lambda _event: canvas.configure(scrollregion=canvas.bbox(window)))
+    canvas.bind('<Configure>', lambda event: canvas.itemconfigure(window, width=event.width))
+    return body, canvas
+
+
+def bind_scroll_children(parent, canvas):
+    def wheel(event):
+        direction = -1 if event.num == 4 else 1 if event.num == 5 else (-1 if event.delta > 0 else 1)
+        canvas.yview_scroll(direction, 'units')
+        return 'break'
+
+    def focus(event):
+        widget = event.widget
+        top = widget.winfo_rooty() - canvas.winfo_rooty()
+        bottom = top + widget.winfo_height()
+        height = canvas.winfo_height()
+        bounds = canvas.bbox('all')
+        if bounds and bounds[3] > 0:
+            if top < 0:
+                canvas.yview_moveto(canvas.canvasy(top) / bounds[3])
+            elif bottom > height:
+                canvas.yview_moveto(canvas.canvasy(bottom - height) / bounds[3])
+
+    def walk(widget):
+        if not isinstance(widget, (ttk.Treeview, tk.Text, ttk.Scrollbar)):
+            for sequence in ('<MouseWheel>', '<Button-4>', '<Button-5>'):
+                widget.bind(sequence, wheel)
+            if isinstance(widget, (ttk.Entry, ttk.Button, ttk.Menubutton, ttk.Checkbutton, ttk.Radiobutton)):
+                widget.bind('<FocusIn>', focus)
+            for child in widget.winfo_children():
+                walk(child)
+
+    walk(parent)
+
+
 def wrap_label(label):
     """Wrap to the assigned width, including after a font change."""
     def fit(_event):

@@ -271,6 +271,59 @@ class TableWorkflowGuiTests(unittest.TestCase):
         self.assertIn("60s", result)
         self.assertIn(t("psi_point_cost", points=33), result)
 
+    def test_dead_caster_can_preview_but_cannot_apply_magic_or_psi_including_to_disk(self):
+        app = self.app
+        actor, target = app.session_actor_key, app.session_target_key
+        app.combat_session.apply(target, actor, StateDelta(hp_change=-60, set_dead=True,
+                                 add_conditions=["dead"]), advance_action=False)
+        app.combat_session.apply(actor, target, StateDelta(hp_change=-4), advance_action=False)
+        app._session_changed()
+        original = app.combat_session.to_dict()
+        path = app.combat_session.autosave_path
+        disk = path.read_bytes()
+        app.magic_spell.set(next(k for k,v in app._magic_map.items() if v.identifier == "spell.minor-healing"))
+        app.magic_cost_override.set("2")
+        app.magic_use_session.set(True)
+        app.power_psi.set(next(k for k,v in app._psi_map.items() if v.operational_model == "mental_surgery"))
+        app.power_level.set("3")
+        app.power_target_willing.set(True)
+        app.power_use_session.set(True)
+        for prefix, run, module in (("magic", app._run_magic, "magic"), ("power", app._run_psi, "powers")):
+            with self.subTest(prefix=prefix), patch("calculators." + module + ".roll_3d6", return_value=(10,[3,3,4])):
+                run(True)
+                app.root.update()
+                self.assertIn(prefix, app._supernatural_drafts)
+                with patch("main.messagebox.showwarning") as warning, patch("main.messagebox.askyesno") as confirm:
+                    app._apply_supernatural(prefix)
+                    warning.assert_called_once_with(t("session_title"), t("melee_error_actor_incapacitated"))
+                    confirm.assert_not_called()
+                self.assertEqual(app.combat_session.to_dict(), original)
+                self.assertEqual(path.read_bytes(), disk)
+
+    def test_blocked_action_omits_chance_and_bleeding_announces_auto_death_in_both_languages(self):
+        from calculators.injury import WoundRecord
+        app = self.app
+        a, b = app.session_actor_key, app.session_target_key
+        app.combat_session.apply(b, a, StateDelta(set_dead=True, add_conditions=["dead"]), advance_action=False)
+        for lang in ("pt_BR", "en_US"):
+            with self.subTest(lang=lang):
+                app._change_language(lang)
+                app.choose_tool(6)
+                app._run_melee("resolve")
+                text = app.melee_result_text.get("1.0", "end-1c")
+                self.assertIn(t("melee_error_actor_incapacitated"), text)
+                self.assertNotIn("%", text)
+                self.assertIsNone(app._last_melee_result)
+                app.choose_tool(7)
+                actor = app.combat_session.combatants[b]
+                actor.current_hp = -49
+                actor.wounds = [WoundRecord("torso", 1, 1, "cut", bleeding=True)]
+                with patch("calculators.combat_session.roll_3d6", return_value=(18, [6]*3)):
+                    app._advance_session_time(60)
+                self.assertIn(t("injury_note_automatic_death"), app.injury_result_text.get("1.0", "end"))
+                self.assertTrue(app.combat_session.combatants[b].dead)
+                self.assertTrue(app.combat_session.undo())
+
     def test_vehicle_labels_and_handoff_action_fit_at_large_font(self):
         app = self.app
         app.root.geometry("900x700")

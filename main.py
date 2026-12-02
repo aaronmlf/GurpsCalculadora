@@ -984,12 +984,20 @@ class GURPSCalculator:
             wrap_label(ttk.Label(panel, text=t("local_data_warning", path=self.combat_session.load_warning),
                                  width=1)).pack(fill=tk.X)
 
+    def _show_combat_catalog_warnings(self, panel, *catalogs):
+        for catalog in catalogs:
+            if catalog.load_warning is not None:
+                wrap_label(ttk.Label(panel, text=t("local_data_warning", path=catalog.load_warning),
+                                     width=1, style="Warning.TLabel")).pack(fill=tk.X)
+
     def _create_combat_tab(self):
         layout = self._oficina_tab("tab_combat", "melee_title", "melee_subtitle")
         content = layout.inputs
         self._create_session_panel(content)
 
         selection = self._combat_panel(content, "melee_section_catalog")
+        self._show_combat_catalog_warnings(selection, self.melee_weapon_catalog,
+                                           self.technique_catalog, self.style_catalog)
         catalog = self._combat_grid(selection, 2)
         profile_labels = {
             t("rules_profile_basic"): "basic", t("rules_profile_realistic"): "realistic",
@@ -1189,6 +1197,7 @@ class GURPSCalculator:
         self._refresh_ranged_draft()
 
         armor = self._combat_panel(content, "injury_section_armor")
+        self._show_combat_catalog_warnings(armor, self.armor_catalog)
         choices = self._combat_grid(armor, 2)
         armor_search = self._combat_field(choices, "injury_armor_search", self.injury_armor_search)
         self.injury_armor_box = self._combat_choice(choices, "injury_armor_item", self.injury_armor)
@@ -2385,6 +2394,9 @@ class GURPSCalculator:
             messagebox.showwarning(t("session_title"), t("ui_session_stale"))
             return
         actor, target = (self.combat_session.combatants[key] for key in (actor_id, target_id))
+        if actor.incapacitated:
+            messagebox.showwarning(t("session_title"), t("melee_error_actor_incapacitated"))
+            return
         if not (fp or healing or reserve_change):
             messagebox.showinfo(t("session_title"), t("session_nothing_to_apply"))
             return
@@ -2396,10 +2408,14 @@ class GURPSCalculator:
                                  amount=reserve_change)
         if not messagebox.askyesno(t("session_title"), preview):
             return
+        if (actor_id, target_id, snapshot) != (self.session_actor_key, self.session_target_key,
+                                               self.combat_session.to_dict()):
+            messagebox.showwarning(t("session_title"), t("ui_session_stale"))
+            return
         try:
             self.combat_session.apply_action(actor_id, target_id, StateDelta(hp_change=healing),
                                              StateDelta(fp_change=fp, resource_changes=resources),
-                                             label, advance_action=False)
+                                             label, advance_action=False, require_capable_actor=True)
         except (OSError, ValueError) as exc:
             messagebox.showerror(t("session_title"), t("local_data_save_error", error=exc))
             return
@@ -3150,6 +3166,17 @@ class GURPSCalculator:
             if hasattr(self, "injury_result_text"):
                 lines = [t("session_time_advanced", seconds=seconds)]
                 for item in results:
+                    name = self.combat_session.combatants[item["combatant"]].name
+                    if item.get("kind") == "automatic_death":
+                        lines.append(f'{name}: ' + t("injury_note_automatic_death"))
+                        continue
+                    if item.get("kind") == "death":
+                        detail = t("injury_check_result", kind=t("injury_check_name_death"),
+                                   roll=item["roll"], target=item["target"],
+                                   success=t("common_yes" if item["success"] else "common_no"))
+                        status = t("injury_state_" + item["state"]) if item["state"] else ""
+                        lines.append(f"{name}: {detail} {status}".rstrip())
+                        continue
                     if item.get("kind") == "mortal_wound":
                         status = ("dead" if not item["success"] else
                                   "incapacitated" if item["critical_success"] else "mortal_wound")
@@ -3431,10 +3458,12 @@ class GURPSCalculator:
                     item["value"], t("melee_modifier_" + item["key"]), item["source"], item["page"],
                     " ({})".format(item["detail"]) if item["detail"] else "",
                 ))
-            skill_line = t("melee_effective_skill", value=result.effective_skill, probability=result.probability)
-            self.melee_result_text.oficina_highlights = (skill_line,) if result.valid else ()
-            lines.append(skill_line)
-            if result.defense_score is not None:
+            self.melee_result_text.oficina_highlights = ()
+            if result.valid:
+                skill_line = t("melee_effective_skill", value=result.effective_skill, probability=result.probability)
+                self.melee_result_text.oficina_highlights = (skill_line,)
+                lines.append(skill_line)
+            if result.valid and result.defense_score is not None:
                 lines.append(t("melee_effective_defense", value=result.defense_score))
             for restriction in result.defense_restrictions:
                 lines.append(t("melee_restriction_" + restriction))
@@ -3767,16 +3796,17 @@ class GURPSCalculator:
             for layer in result.armor_layers:
                 lines.append(t("injury_layer_result", name=layer["name"], dr=layer["dr"], protects=t("common_yes") if layer["protects"] else t("common_no")))
             for check in result.checks:
+                kind = t("injury_check_name_" + check["kind"])
                 if "roll" in check:
-                    lines.append(t("injury_check_result", kind=check["kind"], roll=check["roll"], target=check["target"], success=t("common_yes") if check["success"] else t("common_no")))
+                    lines.append(t("injury_check_result", kind=kind, roll=check["roll"], target=check["target"], success=t("common_yes") if check["success"] else t("common_no")))
                 else:
                     lines.append(t(
-                        "injury_check_pending", kind=check["kind"],
+                        "injury_check_pending", kind=kind,
                         target=check.get("target", t("injury_manual_resolution")),
                     ))
             if result.notes:
                 lines.append(t("common_notes") + " " + ", ".join(
-                    t("injury_consciousness_on_active_turn") if n == "consciousness_on_active_turn" else n
+                    t("injury_consciousness_on_active_turn") if n == "consciousness_on_active_turn" else t("injury_note_" + n)
                     for n in result.notes))
             lines.append(t("common_references") + " " + "; ".join(
                 "{} p.{}".format(ref.source, ref.page) for ref in result.references

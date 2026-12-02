@@ -33,6 +33,47 @@ class OficinaPaletteTests(unittest.TestCase):
 
 @requires_tk
 class OficinaAppearanceTests(unittest.TestCase):
+    def test_large_font_form_scrolls_without_pushing_actions_off_a_small_screen(self):
+        import os
+        from tkinter import ttk
+
+        from main import GURPSCalculator
+        from utils.gui_form_state import descendants
+        from utils.gui_hub import settings
+        from utils.i18n import t
+
+        with TemporaryDirectory() as directory, patch.dict(os.environ, {'GURPS_CALCULADORA_DATA_DIR': directory}):
+            app = GURPSCalculator()
+            self.addCleanup(app.root.destroy)
+            root = app.root
+            root.tk.call('tk', 'scaling', 120 / 72)
+            root.geometry('800x600+0+0')
+            app.ui_preferences['font_size'] = 18
+            for language in ('pt_BR', 'en_US'):
+                with self.subTest(language=language):
+                    app._change_language(language)
+                    with patch.object(root, 'winfo_screenheight', return_value=600), patch.object(
+                            root, 'winfo_screenwidth', return_value=800):
+                        dialog = settings(app)
+                    root.update()
+                    actions = [w for w in descendants(dialog) if isinstance(w, ttk.Button)
+                               and w['text'] in (t('ui_cancel'), t('ui_settings_apply'))]
+                    self.assertEqual(len(actions), 2)
+                    for action in actions:
+                        self.assertTrue(action.winfo_ismapped())
+                        self.assertLessEqual(action.winfo_rooty() + action.winfo_height(), 600)
+                        self.assertLessEqual(action.winfo_rootx() + action.winfo_width(), 800)
+                    canvas = dialog.form_canvas
+                    canvas.yview_moveto(1)
+                    root.update()
+                    self.assertAlmostEqual(canvas.yview()[1], 1, delta=.01)
+                    preview = next(w for w in descendants(dialog) if isinstance(w, ttk.LabelFrame)
+                                   and w['text'] == t('ui_theme_preview'))
+                    self.assertGreaterEqual(preview.winfo_rooty(), canvas.winfo_rooty())
+                    self.assertLessEqual(preview.winfo_rooty() + preview.winfo_height(),
+                                         canvas.winfo_rooty() + canvas.winfo_height())
+                    dialog.destroy()
+
     def test_preview_cancel_apply_and_restore_keep_inputs_and_dice(self):
         from tkinter import ttk
 

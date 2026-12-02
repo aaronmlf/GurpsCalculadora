@@ -682,15 +682,16 @@ class ResultComparison:
             return
         window = tk.Toplevel(self.box.winfo_toplevel())
         window.title(t('ui_compare'))
-        window.geometry('850x500')
-        ttk.Label(window, text=t('ui_compare_notice'), wraplength=800).pack(fill='x', padx=12, pady=8)
+        fit_dialog(window, self.box.winfo_toplevel(), (850, 500), (420, 260))
+        wrap_label(ttk.Label(window, text=t('ui_compare_notice'), width=1, wraplength=700)).pack(
+            fill='x', padx=12, pady=8)
         panels = ttk.Panedwindow(window, orient='horizontal')
         panels.pack(fill='both', expand=True, padx=12, pady=8)
         for title, value in ((t('ui_saved_result'), self.saved),
                              (t('ui_current_result'), self.box.get('1.0', 'end-1c'))):
             frame = ttk.LabelFrame(panels, text=title)
             panels.add(frame, weight=1)
-            text = tk.Text(frame, wrap='word', width=35)
+            text = tk.Text(frame, wrap='word', width=1)
             scrollbar = ttk.Scrollbar(frame, command=text.yview)
             text.configure(yscrollcommand=scrollbar.set)
             scrollbar.pack(side='right', fill='y')

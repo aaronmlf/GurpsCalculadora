@@ -13,7 +13,8 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 from uuid import uuid4
 
 from calculators.battle_map import BattleMap
-from calculators.injury import ArmorLayer, ArmorRecord, CombatantState, StateDelta, active_bleeding_wounds, resolve_consciousness
+from calculators.injury import (ArmorLayer, ArmorRecord, CombatantState, StateDelta, active_bleeding_wounds,
+                               apply_survival_outcome, death_checks_for_loss, resolve_consciousness)
 from utils.dice_roller import evaluate_success_roll, roll_3d6
 from utils.local_json import quarantine_json, write_atomic_json
 
@@ -490,7 +491,8 @@ class CombatSession:
     def apply_action(self, actor_id: str, target_id: str, target_delta: StateDelta,
                      actor_delta: Optional[StateDelta] = None,
                      label: str = "resolved_action", *, advance_action: bool = True,
-                     consciousness_roll: Optional[int] = None, do_nothing: bool = False) -> SessionEvent:
+                     consciousness_roll: Optional[int] = None, do_nothing: bool = False,
+                     require_capable_actor: bool = False) -> SessionEvent:
         """Atomically apply both sides of one action and create one undo step."""
 
         if actor_id not in self.combatants or target_id not in self.combatants:
@@ -498,9 +500,9 @@ class CombatSession:
         candidate = self._candidate()
         actor = candidate.combatants[actor_id]
         target = candidate.combatants[target_id]
+        if (advance_action or require_capable_actor) and actor.incapacitated:
+            raise ValueError("actor_incapacitated")
         if advance_action:
-            if actor.incapacitated:
-                raise ValueError("actor_incapacitated")
             resting = do_nothing or (actor_delta is not None and actor_delta.do_nothing)
             if not resting and actor.consciousness_target() is not None:
                 check_delta = StateDelta()
@@ -562,7 +564,8 @@ class CombatSession:
         self._commit(candidate)
 
     def advance_time(self, seconds: int, bleeding_rolls: Optional[Mapping[str, Sequence[int]]] = None,
-                     *, mortal_rolls: Optional[Mapping[str, int]] = None) -> List[Dict[str, Any]]:
+                     *, mortal_rolls: Optional[Mapping[str, int]] = None,
+                     death_rolls: Optional[Mapping[str, Sequence[int]]] = None) -> List[Dict[str, Any]]:
         if seconds not in (30, 60):
             raise ValueError("time_step_must_be_30_or_60_seconds")
         candidate = self._candidate()
@@ -592,6 +595,7 @@ class CombatSession:
                 if state.dead:
                     continue
                 rolls = list(supplied.get(identifier, []))
+                survival = iter((death_rolls or {}).get(identifier, ()))
                 for index, wound in enumerate(active_bleeding_wounds(state.wounds)):
                     target = state.ht - wound.injury // 5
                     if index < len(rolls):
@@ -612,12 +616,31 @@ class CombatSession:
                     else:
                         loss = 1
                         wound.successful_bleeding_rolls = 0
-                    state.current_hp -= loss
                     results.append({
                         "combatant": identifier, "location": wound.location,
                         "target": target, "roll": chosen, "dice": dice,
                         "hp_loss": loss, "stopped": wound.bleeding_stopped, **outcome,
                     })
+                    if loss:
+                        # Blood loss bypasses armor; it is not a new wound or a knockdown check.
+                        delta = StateDelta(hp_change=-loss)
+                        checks = death_checks_for_loss(state, state.current_hp - loss, delta)
+                        if delta.set_dead:
+                            results.append({"kind": "automatic_death", "combatant": identifier})
+                        for check in checks:
+                            die = next(survival, None)
+                            die, dice = roll_3d6() if die is None else (die, None)
+                            roll = evaluate_success_roll(check["target"], die)
+                            apply_survival_outcome(state, delta, roll)
+                            status = ("dead" if delta.set_dead else "mortal_wound"
+                                      if "mortal_wound" in state.conditions + delta.add_conditions else None)
+                            results.append({**check, **roll, "combatant": identifier, "roll": die,
+                                            "dice": dice, "state": status})
+                            if delta.set_dead:
+                                break
+                        self._apply_delta_to_state(state, delta)
+                        if state.dead:
+                            break
         candidate._record(SessionEvent(
             actor_id="system", target_id="system", label=f"advance_time_{seconds}", delta=StateDelta()
         ))

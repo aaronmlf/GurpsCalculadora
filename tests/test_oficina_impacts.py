@@ -5,7 +5,7 @@ from tkinter import ttk
 import unittest
 from unittest.mock import patch
 
-from tests.tk_support import assert_workbench_reflow, requires_tk
+from tests.tk_support import assert_reachable_button, assert_workbench_reflow, requires_tk, size_test_window
 from utils.gui_form_state import descendants
 from utils.i18n import t
 
@@ -29,11 +29,7 @@ class ImpactWorkbenchTests(unittest.TestCase):
                     if isinstance(w, ttk.Button) and w.cget('text') == t(key))
 
     def check_target(self, layout, widget):
-        layout.reveal(widget)
-        self.app.root.update()
-        point = (widget.winfo_rootx() + widget.winfo_width() // 2,
-                 widget.winfo_rooty() + widget.winfo_height() // 2)
-        self.assertIs(self.app.root.winfo_containing(*point), widget)
+        assert_reachable_button(self, layout, widget)
 
     def test_six_tools_reflow_and_keep_results_in_both_languages(self):
         app = self.app
@@ -51,8 +47,7 @@ class ImpactWorkbenchTests(unittest.TestCase):
             for index, (action, output) in enumerate(tools):
                 with self.subTest(language=language, tool=action):
                     app.choose_tool(index)
-                    app.root.geometry('1520x920')
-                    app.root.update()
+                    size_test_window(app.root, 1520, 920)
                     text = getattr(app, output)
                     layout = text.oficina_layout
                     assert_workbench_reflow(self, layout)
@@ -63,8 +58,7 @@ class ImpactWorkbenchTests(unittest.TestCase):
                     result = text.get('1.0', 'end-1c')
                     self.assertTrue(result.strip())
 
-                    app.root.geometry('800x600')
-                    app.root.update()
+                    size_test_window(app.root, 800, 600)
                     assert_workbench_reflow(self, layout, wide=False)
                     self.assertIs(text, getattr(app, output))
                     self.assertEqual(text.get('1.0', 'end-1c'), result)

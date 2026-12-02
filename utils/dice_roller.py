@@ -202,6 +202,12 @@ def get_range_modifier(distance_yards: int) -> int:
     return get_range_band(distance_yards)[0]
 
 
+def signed_roll_margin(target: int, roll: int, success: bool) -> int:
+    """A success by zero or more, or a failure by at least one (including 17/18)."""
+    raw = target - roll
+    return max(0, raw) if success else min(-1, raw)
+
+
 def evaluate_success_roll(target: int, roll: int) -> Dict[str, object]:
     """Evaluate a 3d success roll, including the complete critical rules."""
     if not 3 <= roll <= 18:

@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, font, messagebox, ttk
 from weakref import ref
 from zlib import crc32
 
@@ -173,16 +173,18 @@ class BattleMapPanel(ttk.Frame):
         self.map_menu.add_command(label=t('ui_help'), command=lambda: messagebox.showinfo(
             t('map_title'), t('map_help'), parent=self.winfo_toplevel()))
         self.player_button = ttk.Button(toolbar, text=t('map_players'), command=self.open_player_view)
-        # Put the two map views together, followed by camera controls. With
-        # large text this lets the camera actions share one row instead of
-        # wrapping both Fit and Player view onto their own rows.
-        flow_buttons(toolbar, [
-            options,
-            self.player_button,
-            ttk.Button(toolbar, text='−', command=lambda: self.canvas.zoom_out()),
-            ttk.Button(toolbar, text='+', command=lambda: self.canvas.zoom_in()),
-            ttk.Button(toolbar, text=t('map_fit'), command=lambda: self.canvas.fit()),
-        ])
+        camera_actions = [('map_zoom_out', '−', lambda: self.canvas.zoom_out()),
+                          ('map_zoom_in', '+', lambda: self.canvas.zoom_in()),
+                          ('map_fit', t('map_fit'), lambda: self.canvas.fit())]
+        self.map_menu.add_separator()
+        camera_buttons = []
+        for key, caption, action in camera_actions:
+            self.map_menu.add_command(label=t(key), command=action)
+            camera_buttons.append(ttk.Button(toolbar, text=caption, command=action))
+        toolbar_buttons = [options, self.player_button, *camera_buttons]
+        for i, button in enumerate(toolbar_buttons):
+            toolbar.columnconfigure(i, weight=1)
+            button.grid(row=0, column=i, sticky='ew', padx=2)
 
         picker = ttk.Frame(self)
         picker.pack(fill='x', pady=(3, 5))
@@ -206,6 +208,7 @@ class BattleMapPanel(ttk.Frame):
         self._visibility_entry = self.token_menu.index('end')
         self.token_menu.add_command(label=t('map_remove_token'), command=lambda: self._guard(self.remove_token))
         self._remove_entry = self.token_menu.index('end')
+        self.map_menu.add_cascade(label=t('map_token_actions'), menu=self.token_menu)
 
         footer = ttk.Frame(self)
         footer.pack(side='bottom', fill='x', pady=(4, 0))
@@ -215,13 +218,47 @@ class BattleMapPanel(ttk.Frame):
         self.send_button = ttk.Button(footer, text=t('map_send_distance'), command=lambda: self._guard(self.send_distance),
                                       style='Primary.TButton')
         self.send_button.grid(row=0, column=1, padx=(5, 0))
-        self.status = wrap_label(ttk.Label(self, width=1, wraplength=230, style='Warning.TLabel'))
+        self.status = wrap_label(ttk.Label(footer, width=1, wraplength=230, style='Warning.TLabel'))
         self.canvas = MapCanvas(self, asset_store=self.asset_store, on_select=self._canvas_select,
                                 on_move=self._canvas_move, on_click=self._canvas_click,
                                 is_placing=lambda: self._placing_id is not None,
                                 background=app.colors['panel'], highlightthickness=0)
         self.canvas.pack(fill='both', expand=True)
         self.canvas.bind('<Escape>', self.cancel_placement, add='+')
+        self._compact = False
+
+        def fit_toolbar(event):
+            if not toolbar.winfo_viewable():
+                return
+            # Do not wrap an entire row per action: that can consume the
+            # whole map on short screens. The menu preserves every action.
+            measure = font.nametofont('TkDefaultFont', root=toolbar).measure
+            full_width = (sum(w.winfo_reqwidth() + 4 for w in toolbar_buttons)
+                          + measure(t('map_players')) - measure(self.player_button.cget('text')))
+            compact = toolbar.winfo_width() < full_width + (12 if self._compact else 0)
+            if compact == self._compact:
+                return
+            self._compact = compact
+            self.player_button.configure(text=t('map_players_short' if compact else 'map_players'))
+            for i, button in enumerate(camera_buttons, start=2):
+                toolbar.columnconfigure(i, weight=0 if compact else 1)
+                if compact:
+                    button.grid_remove()
+                else:
+                    button.grid()
+            if compact:
+                token_options.grid_remove()
+            else:
+                token_options.grid()
+            # On a 600px desktop the window furniture can hide the last few
+            # rows of the client area. Keep all actions above the map there.
+            footer.pack_configure(side='top' if compact else 'bottom', before=self.canvas)
+            self._refresh_controls()
+            if self._placing_id is not None:
+                self._placement_hint()
+
+        toolbar.bind('<Configure>', fit_toolbar)
+        toolbar.bind('<Map>', fit_toolbar)
         self.refresh_from_session()
 
     @property
@@ -241,10 +278,17 @@ class BattleMapPanel(ttk.Frame):
     def _message(self, text=''):
         self.status.configure(text=text)
         if text:
-            if not self.status.winfo_manager():
-                self.status.pack(side='bottom', fill='x', pady=(2, 0), before=self.canvas)
+            self.distance_label.grid_remove()
+            if self._placing_id is not None or self.pair_distance() is None:
+                self.send_button.grid_remove()
+                self.status.grid(row=0, column=0, columnspan=2, sticky='ew')
+            else:
+                self.send_button.grid()
+                self.status.grid(row=0, column=0, columnspan=1, sticky='ew')
         else:
-            self.status.pack_forget()
+            self.status.grid_remove()
+            self.distance_label.grid()
+            self.send_button.grid()
 
     def _guard(self, operation):
         try:
@@ -310,11 +354,14 @@ class BattleMapPanel(ttk.Frame):
         return self._selected_id
 
     def arm_placement(self):
-        identifier = self._selected()
-        self._placing_id = identifier
-        self._message(t('map_place_click', name=self.app.combat_session.combatants[identifier].name))
+        self._placing_id = self._selected()
+        self._placement_hint()
         self.canvas.configure(cursor='crosshair')
         self.canvas.focus_set()
+
+    def _placement_hint(self):
+        self._message(t('map_place_click_short') if self._compact else
+                      t('map_place_click', name=self.app.combat_session.combatants[self._placing_id].name))
 
     def cancel_placement(self, event=None):
         if self._placing_id is not None:
@@ -387,8 +434,11 @@ class BattleMapPanel(ttk.Frame):
         self.token_menu.entryconfigure(self._remove_entry, state='normal' if token else 'disabled')
         distance = self.pair_distance()
         units = UnitSystem(self.app.result_units.get())
-        self.distance_label.configure(text=t('map_need_pair') if distance is None else
-                                      t('map_pair_distance', distance=units.display(distance, 'yards', precision=15)))
+        if distance is None:
+            self.distance_label.configure(text=t('map_need_pair_short' if self._compact else 'map_need_pair'))
+        else:
+            value = units.display(distance, 'yards', precision=15)
+            self.distance_label.configure(text=value if self._compact else t('map_pair_distance', distance=value))
         self.send_button.configure(state='disabled' if distance is None else 'normal')
 
     def refresh_from_session(self):

@@ -5,7 +5,7 @@ from tkinter import ttk
 import unittest
 from unittest.mock import patch
 
-from tests.tk_support import assert_workbench_reflow, requires_tk
+from tests.tk_support import assert_reachable_button, assert_visible_target, assert_workbench_reflow, requires_tk, size_test_window
 from utils.gui_form_state import descendants
 from utils.i18n import t
 from utils.ranged_layout import RangedWorkbench
@@ -30,15 +30,26 @@ class RangedLayoutTests(unittest.TestCase):
                     if isinstance(w, ttk.Button) and w.cget('text') == t(key))
 
     def resize(self, geometry):
-        self.app.root.geometry(geometry)
-        self.app.root.update()
+        size_test_window(self.app.root, *map(int, geometry.split('x')))
 
     def assert_clickable(self, button):
-        self.app.ranged_layout.reveal(button)
-        self.app.root.update()
-        x = button.winfo_rootx() + button.winfo_width() // 2
-        y = button.winfo_rooty() + button.winfo_height() // 2
-        self.assertIs(self.app.root.winfo_containing(x, y), button)
+        assert_reachable_button(self, self.app.ranged_layout, button)
+
+    def test_widget_hit_test_rejects_obscured_and_clipped_buttons(self):
+        root = self.app.root
+        area = ttk.Frame(root)
+        area.place(x=0, y=0, width=160, height=80)
+        button = ttk.Button(area, text='OK')
+        button.place(x=5, y=5, width=75, height=30)
+        assert_visible_target(self, button)
+        overlay = ttk.Frame(area)
+        overlay.place(x=0, y=0, relwidth=1, relheight=1)
+        with self.assertRaises(AssertionError):
+            assert_visible_target(self, button)
+        overlay.destroy()
+        button.place_configure(x=180)
+        with self.assertRaises(AssertionError):
+            assert_visible_target(self, button)
 
     def test_ranged_actions_and_adaptive_geometry_in_both_languages(self):
         app = self.app

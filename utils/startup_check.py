@@ -1,4 +1,4 @@
-"""Opt-in packaged GUI check in an empty profile."""
+"""Opt-in packaged GUI checks in a private, disposable profile."""
 import json
 import os
 from pathlib import Path
@@ -6,6 +6,19 @@ from tempfile import TemporaryDirectory
 
 REPORT_NAME = 'startup-check.json'
 PROFILE_ENV = 'GURPS_CALCULADORA_DATA_DIR'
+
+_COMBAT_CATALOGS = {'armor': 'armor_catalog', 'melee_weapons': 'melee_weapon_catalog',
+                    'styles': 'style_catalog', 'techniques': 'technique_catalog'}
+
+
+def _check_catalog_recovery(app, profile, original):
+    for name, attr in _COMBAT_CATALOGS.items():
+        catalog = getattr(app, attr)
+        backups = list(profile.glob(f'{name}.invalid-*.json'))
+        if (not catalog.builtin or catalog.custom or len(backups) != 1
+                or catalog.load_warning != backups[0] or backups[0].read_bytes() != original
+                or (profile / f'{name}.json').exists()):
+            raise RuntimeError(f'Packaged app did not safely recover the {name} catalog')
 
 
 def _check_encounter_workflow(app):
@@ -144,18 +157,23 @@ def run(app_factory):
             os.environ[PROFILE_ENV] = str(profile)
             if application_data_dir().resolve() != profile:
                 raise RuntimeError('Startup check could not isolate the user profile')
+            original = b'{"schema":'
+            for name in _COMBAT_CATALOGS:
+                (profile / f'{name}.json').write_bytes(original)
             app = app_factory()
             try:
                 app.root.update_idletasks()
                 app.root.update()
                 if not app.root.winfo_viewable():
                     raise RuntimeError('The main window did not become visible')
+                _check_catalog_recovery(app, profile, original)
                 result = {
                     'main_window': True,
                     'version': __version__,
                     'title': app.root.title(),
                     'tk': app.root.tk.call('package', 'provide', 'Tk'),
                     'tool_count': len(app.notebook.tabs()),
+                    'recovered_combat_catalogs': sorted(_COMBAT_CATALOGS),
                 }
                 _check_encounter_workflow(app)
                 _check_quick_tables(app)

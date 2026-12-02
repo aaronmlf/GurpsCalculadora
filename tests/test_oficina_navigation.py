@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from tests.tk_support import requires_tk
+from tests.tk_support import assert_visible_target, requires_tk
 from utils.ui_preferences import QUICK_TABLES_TOOL
 
 
@@ -157,10 +157,7 @@ class OficinaNavigationTests(unittest.TestCase):
                     self.assertGreaterEqual(button.winfo_rootx(), left)
                     self.assertLessEqual(button.winfo_rootx() + button.winfo_width(), right)
                     button.focus_force()
-                    app.root.update()
-                    x = button.winfo_rootx() + button.winfo_width() // 2
-                    y = button.winfo_rooty() + button.winfo_height() // 2
-                    self.assertIs(app.root.winfo_containing(x, y), button)
+                    assert_visible_target(self, button)
                 app.home_shortcuts[15].invoke()
                 self.assertEqual(app.notebook.index(app.notebook.select()), 15)
                 app.choose_tool('home')

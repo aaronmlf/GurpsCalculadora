@@ -570,7 +570,7 @@ class MeleeCombatCalculator:
             modifiers=modifiers,
             attack_count=attack_count,
             effective_skill=effective,
-            probability=success_probability(effective),
+            probability=success_probability(effective) if not errors else 0.0,
             defense_score=defense_score,
             defense_restrictions=defense_restrictions,
             pending_effects=pending,
@@ -686,7 +686,10 @@ class MeleeCombatCalculator:
                 result.effective_skill, max(0, int(target_skill)),
                 data.feint_roll, data.feint_target_roll,
             )
-            penalty = max(0, contest["actor_margin"] - contest["target_margin"]) if contest["actor_wins"] else 0
+            # B365: a failed defense contest cannot enlarge or cancel the
+            # feinter's own margin. Subtract the opposing margin only on success.
+            opposed_margin = contest["target_margin"] if contest["target"]["success"] else 0
+            penalty = max(0, contest["actor_margin"] - opposed_margin) if contest["actor_wins"] else 0
             result.pending_effects = [item for item in result.pending_effects if item.get("kind") != "feint"]
             result.pending_effects.append({
                 "kind": "feint", "contest": contest, "defense_penalty": penalty,

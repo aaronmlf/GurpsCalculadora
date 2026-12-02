@@ -103,6 +103,40 @@ class BattleMapControlTests(unittest.TestCase):
         self.assertTrue(dialog.apply())
         self.assertIn('7 yd', panel.distance_label.cget('text'))
 
+    def test_compact_camera_controls_leave_room_for_token_placement_at_120dpi(self):
+        from utils.i18n import t
+
+        app = self.app
+        app.root.tk.call('tk', 'scaling', 120 / 72)
+        app.root.geometry('800x600+0+0')
+        app.ui_preferences.update(font_size=18, sidebar_hidden=False)
+        for language in ('pt_BR', 'en_US'):
+            with self.subTest(language=language):
+                app._change_language(language)
+                app.choose_tool(BATTLE_MAP_TOOL)
+                app.root.update()
+                panel = app.battle_map_panel
+                self.assertTrue(app.navigation_tree.winfo_ismapped())
+                self.assertTrue(panel._compact)
+                self.assertGreater(panel.canvas.winfo_height(), 120)
+                self.assertLess(panel.send_button.winfo_rooty(), panel.canvas.winfo_rooty())
+                camera = panel.canvas.snapshot_camera()
+                panel.map_menu.invoke(t('map_zoom_in'))
+                self.assertNotEqual(panel.canvas.snapshot_camera(), camera)
+                panel.map_menu.invoke(t('map_zoom_out'))
+                panel.map_menu.invoke(t('map_fit'))
+                self.assertEqual(panel.map_menu.entrycget(t('map_token_actions'), 'menu'), str(panel.token_menu))
+                actor, target = app.combat_session.selected_pair()
+                panel.place_token(actor, *panel.state.cell_center(0, 0))
+                panel.place_token(target, *panel.state.cell_center(3, 0))
+                self.assertIsNotNone(panel.pair_distance())
+                panel.place_button.invoke()
+                app.root.update()
+                self.assertTrue(panel.status.winfo_ismapped())
+                self.assertTrue(panel.canvas.winfo_ismapped())
+                self.assertGreater(panel.canvas.winfo_height(), 120)
+                panel.cancel_placement()
+
     def test_preference_rebuild_keeps_both_cameras_but_new_png_and_scenario_fit(self):
         app = self.app
         panel = app.battle_map_panel

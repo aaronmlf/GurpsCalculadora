@@ -462,17 +462,36 @@ def _shock_penalty(injury: int, hp: int, high_pain_threshold: bool) -> int:
     return min(4, injury // divisor)
 
 
-def _crossed_negative_hp_multiples(before: int, after: int, hp: int) -> List[int]:
-    if after >= before or hp <= 0:
+def _mark_dead(state: CombatantState, delta: StateDelta) -> None:
+    delta.set_dead = True
+    if "dead" not in delta.add_conditions:
+        delta.add_conditions.append("dead")
+    if "mortal_wound" in delta.add_conditions:
+        delta.add_conditions.remove("mortal_wound")
+    if "mortal_wound" in state.conditions and "mortal_wound" not in delta.remove_conditions:
+        delta.remove_conditions.append("mortal_wound")
+
+
+def death_checks_for_loss(state: CombatantState, after: int, delta: StateDelta) -> List[Dict[str, Any]]:
+    """B419: count each newly crossed threshold; at −5×HP no roll can save the target."""
+    if state.dead or after >= state.current_hp:
         return []
-    crossed = []
-    multiple = 1
-    while multiple <= 4:
-        threshold = -multiple * hp
-        if before > threshold >= after:
-            crossed.append(multiple)
-        multiple += 1
-    return crossed
+    if after <= -5 * state.max_hp:
+        _mark_dead(state, delta)
+        return []
+    return [{"kind": "death", "multiple": n, "target": state.ht, "source": "Basic Set", "page": "419"}
+            for n in range(1, 5) if state.current_hp > -n * state.max_hp >= after]
+
+
+def apply_survival_outcome(state: CombatantState, delta: StateDelta, outcome: Mapping[str, Any]) -> None:
+    """B423: first narrow failure is a mortal wound; a further failure is fatal."""
+    if outcome["success"] or state.dead or delta.set_dead:
+        return
+    if (outcome["margin"] in (1, 2) and "mortal_wound" not in state.conditions
+            and "mortal_wound" not in delta.add_conditions):
+        delta.add_conditions.append("mortal_wound")
+    else:
+        _mark_dead(state, delta)
 
 
 class InjuryEngine:
@@ -688,18 +707,10 @@ class InjuryEngine:
             # against the HP actually remaining at the start of that turn.
             result.notes.append("consciousness_on_active_turn")
 
-        for multiple in _crossed_negative_hp_multiples(
-            data.target.current_hp, result.target_hp_after, data.target.max_hp
-        ):
-            pending = {
-                "kind": "death", "multiple": multiple, "target": data.target.ht,
-                "source": "Basic Set", "page": "419",
-            }
+        for pending in death_checks_for_loss(data.target, result.target_hp_after, delta):
             result.checks.append(pending)
             delta.pending_checks.append(dict(pending))
-        if result.target_hp_after <= -5 * data.target.max_hp:
-            delta.set_dead = True
-            delta.add_conditions.append("dead")
+        if delta.set_dead:
             result.notes.append("automatic_death")
 
         if packet.ranged and packet.damage_type in _OVERPENETRATION_TYPES and packet.cover_dr is not None:
@@ -778,7 +789,6 @@ class InjuryEngine:
         resolved: List[Dict[str, Any]] = []
         death_index = 0
         pending_after: List[Dict[str, Any]] = []
-        mortally_wounded = "mortal_wound" in data.target.conditions
         for check in result.checks:
             kind = check["kind"]
             if kind == "knockdown_and_stunning":
@@ -801,20 +811,9 @@ class InjuryEngine:
                     result.state_delta.set_stunned = True
                     result.state_delta.add_conditions.append("stunned")
             elif kind == "death" and not outcome["success"]:
-                delta = result.state_delta
-                if (not mortally_wounded and not delta.set_dead and not data.target.dead
-                        and outcome["margin"] in (1, 2)):
-                    mortally_wounded = True
-                    delta.add_conditions.append("mortal_wound")
+                apply_survival_outcome(data.target, result.state_delta, outcome)
+                if "mortal_wound" in result.state_delta.add_conditions:
                     result.references.append(RuleReference("Basic Set", "423"))
-                else:
-                    delta.set_dead = True
-                    if "dead" not in delta.add_conditions:
-                        delta.add_conditions.append("dead")
-        if result.state_delta.set_dead:
-            result.state_delta.add_conditions = [s for s in result.state_delta.add_conditions if s != "mortal_wound"]
-            if "mortal_wound" in data.target.conditions:
-                result.state_delta.remove_conditions.append("mortal_wound")
         result.checks = resolved + pending_after
         result.state_delta.pending_checks = pending_after
         return result

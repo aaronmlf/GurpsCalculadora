@@ -15,6 +15,7 @@ from calculators.injury import (
     InjuryInput,
     OptionalInjuryRules,
     StateDelta,
+    WoundRecord,
 )
 
 
@@ -256,6 +257,69 @@ class CombatSessionTests(unittest.TestCase):
         self.assertEqual(session.advance_time(30), [])
         bleeding = session.advance_time(30, {"combatant_b": [18]})
         self.assertEqual(bleeding[0]["hp_loss"], 3)
+
+    def test_bleeding_at_minus_five_hp_kills_without_rolling_or_processing_another_wound(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "session.json"
+            s = CombatSession.new(path)
+            key = s.selected_pair()[1]
+            state = s.combatants[key]
+            state.current_hp = -49
+            state.conditions.append("mortal_wound")
+            state.wounds = [WoundRecord("torso", 5, 5, "cut", bleeding=True) for _ in range(2)]
+            before = s.to_dict()
+            with patch("calculators.combat_session.roll_3d6", side_effect=AssertionError("unneeded die")):
+                checks = s.advance_time(60, {key: [18]})
+            self.assertEqual([c.get("kind") for c in checks], [None, "automatic_death"])
+            after = CombatSession.load_or_new(path).combatants[key]
+            self.assertEqual((after.current_hp, after.dead, after.incapacitated), (-52, True, True))
+            self.assertNotIn("mortal_wound", after.conditions)
+            self.assertTrue(s.undo())
+            self.assertEqual(CombatSession.load_or_new(path).to_dict(), before)
+
+    def test_bleeding_checks_each_new_threshold_and_does_not_repeat_old_ones(self):
+        s = CombatSession.new()
+        key = s.selected_pair()[1]
+        state = s.combatants[key]
+        state.max_hp, state.current_hp, state.ht = 1, 0, 12
+        state.wounds = [WoundRecord("torso", 1, 1, "cut", bleeding=True)]
+        with patch("calculators.combat_session.roll_3d6", side_effect=AssertionError("unneeded die")):
+            results = s.advance_time(60, {key: [18]}, death_rolls={key: [12, 12, 13]})
+            checks = [item for item in results if item.get("kind") == "death"]
+            self.assertEqual([(c["multiple"], c["state"]) for c in checks],
+                             [(1, None), (2, None), (3, "mortal_wound")])
+            self.assertFalse(s.combatants[key].dead)
+            self.assertEqual(s.combatants[key].mortal_seconds, 0)
+            checks = s.advance_time(60, {key: [13]}, death_rolls={key: [13]})
+            self.assertEqual(checks[-1]["multiple"], 4)
+            self.assertTrue(s.combatants[key].dead)
+            self.assertNotIn("mortal_wound", s.combatants[key].conditions)
+
+    def test_bleeding_that_stays_between_thresholds_never_rolls_for_death(self):
+        s = CombatSession.new()
+        key = s.selected_pair()[1]
+        s.combatants[key].current_hp = -10
+        s.combatants[key].wounds = [WoundRecord("torso", 1, 1, "cut", bleeding=True)]
+        with patch("calculators.combat_session.roll_3d6", side_effect=AssertionError("unneeded die")):
+            checks = s.advance_time(60, {key: [18]})
+        self.assertEqual((len(checks), s.combatants[key].current_hp), (1, -13))
+        self.assertFalse(s.combatants[key].dead)
+
+    def test_non_turn_character_ability_requires_capable_actor_but_passive_effects_do_not(self):
+        s = CombatSession.new()
+        a, b = s.selected_pair()
+        for field, value in (("dead", True), ("unconscious", True),
+                             ("conditions", ["incapacitated"]), ("conditions", ["mortal_wound"])):
+            with self.subTest(field=field, value=value):
+                s.combatants[a] = target(identifier=a, **{field: value})
+                before = s.to_dict()
+                with self.assertRaisesRegex(ValueError, "actor_incapacitated"):
+                    s.apply_action(a, b, StateDelta(hp_change=2), StateDelta(fp_change=-2),
+                                   advance_action=False, require_capable_actor=True)
+                self.assertEqual(s.to_dict(), before)
+                self.assertFalse(s.undo())
+        s.apply(b, a, StateDelta(hp_change=-1), advance_action=False)
+        self.assertEqual(s.combatants[a].current_hp, 9)
 
     def test_autosave_roundtrip_and_invalid_file_recovery(self):
         with tempfile.TemporaryDirectory() as folder:

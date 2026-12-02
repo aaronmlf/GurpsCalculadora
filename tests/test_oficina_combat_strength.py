@@ -5,7 +5,7 @@ from tkinter import ttk
 import unittest
 from unittest.mock import patch
 
-from tests.tk_support import assert_workbench_reflow, requires_tk
+from tests.tk_support import assert_reachable_button, assert_workbench_reflow, requires_tk, size_test_window
 from utils.gui_form_state import descendants
 from utils.i18n import t
 
@@ -28,11 +28,7 @@ class CombatStrengthGeometryTests(unittest.TestCase):
                     if isinstance(w, ttk.Button) and w.cget('text') == t(key))
 
     def assert_accessible(self, layout, button):
-        layout.reveal(button)
-        self.app.root.update()
-        x = button.winfo_rootx() + button.winfo_width() // 2
-        y = button.winfo_rooty() + button.winfo_height() // 2
-        self.assertIs(self.app.root.winfo_containing(x, y), button)
+        assert_reachable_button(self, layout, button)
         self.assertLessEqual(button.winfo_reqwidth(), button.winfo_width())
 
     def test_melee_and_injury_have_reachable_actions_and_wheel_scrolling(self):
@@ -111,9 +107,8 @@ class CombatStrengthGeometryTests(unittest.TestCase):
                 app._change_language(language)
                 app.choose_tool(9)
                 layout = app.strength_result_text.oficina_layout
-                for geometry in ('1520x920', '800x600', '1520x920'):
-                    app.root.geometry(geometry)
-                    app.root.update()
+                for width, height in ((1520, 920), (800, 600), (1520, 920)):
+                    size_test_window(app.root, width, height)
                     label = next(w for w in descendants(layout.inputs)
                                  if isinstance(w, ttk.Label) and w.cget('text') == t('strength_lifting_st'))
                     self.assertGreaterEqual(label.winfo_width(), 100)

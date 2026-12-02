@@ -92,11 +92,17 @@ def apply_fonts(app):
 
 
 def settings(app):
+    from utils.gui_workspace import fit_dialog
+    from utils.ranged_layout import bind_scroll_children, scroll_body
+
     window = tk.Toplevel(app.root)
     window.title(t('ui_settings'))
     window.transient(app.root)
-    form = ttk.Frame(window, padding=18)
-    form.pack(fill='both', expand=True)
+    actions = ttk.Frame(window, padding=(12, 6))
+    actions.pack(side='bottom', fill='x')
+    area = ttk.Frame(window)
+    area.pack(fill='both', expand=True)
+    form, window.form_canvas = scroll_body(area, app.colors['bg'])
     theme = tk.StringVar(window, value=app.ui_preferences['theme'])
     size = tk.IntVar(window, value=app.ui_preferences['font_size'])
     overrides = clean_theme_colors(app.ui_preferences.get('theme_colors'))
@@ -162,12 +168,15 @@ def settings(app):
         app._setup_theme()
         app._rebuild_ui()
 
-    actions = ttk.Frame(form)
-    actions.grid(row=4, column=0, columnspan=2, sticky='e', pady=(10, 0))
-    ttk.Button(actions, text=t('ui_cancel'), command=window.destroy).pack(side='left', padx=(0, 8))
-    ttk.Button(actions, text=t('ui_settings_apply'), command=commit, style='Primary.TButton').pack(side='left')
+    ttk.Button(actions, text=t('ui_settings_apply'), command=commit, style='Primary.TButton').pack(side='right')
+    ttk.Button(actions, text=t('ui_cancel'), command=window.destroy).pack(side='right', padx=(0, 8))
+    bind_scroll_children(window.form_canvas, window.form_canvas)
     window.bind('<Escape>', lambda _event: window.destroy())
     refresh()
+    window.update_idletasks()
+    width = max(400, form.winfo_reqwidth() + 28, actions.winfo_reqwidth())
+    height = form.winfo_reqheight() + actions.winfo_reqheight() + 4
+    fit_dialog(window, app.root, (width, height), (width, 320))
     return window
 
 

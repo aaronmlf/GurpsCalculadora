@@ -8,11 +8,11 @@ import tkinter as tk
 from tkinter import filedialog, ttk
 
 from calculators.contests import quick_contest
-from utils.dice_roller import evaluate_success_roll, roll_3d6
+from utils.dice_roller import evaluate_success_roll, roll_3d6, signed_roll_margin
 from utils.gm_dice import DiceRollError, parse_dice, roll_dice
 from utils.gm_dice_preferences import DiceExpressions
 from utils.i18n import t
-from utils.gui_workspace import fit_dialog
+from utils.gui_workspace import fit_dialog, trace_while_alive
 from utils.ranged_layout import Disclosure, RangedWorkbench, flow_buttons, wrap_label
 
 
@@ -79,8 +79,11 @@ class DiceCheckDialog(tk.Toplevel):
         self.output.pack(fill='x', pady=(3, 0))
         self.error = wrap_label(ttk.Label(body, style='Error.TLabel', wraplength=390))
         self.error.pack(fill='x')
-        if contest in self.app.gm_dice_last_checks:
-            self.present(*self.app.gm_dice_last_checks[contest])
+        saved = self.app.gm_dice_last_checks.get(contest)
+        if saved and tuple(map(str, saved[0])) == tuple(target.get() for target in self.targets):
+            self.present(*saved)
+        for target in self.targets:
+            trace_while_alive(self, target, self._target_changed)
         self.bind('<Return>', self.run)
         self.bind('<Escape>', lambda _event: self.destroy())
         self.entries[0].focus_set()
@@ -89,6 +92,11 @@ class DiceCheckDialog(tk.Toplevel):
     def _roll_line(target, roll, dice, margin):
         return t('gm_dice_check_roll', target=target, roll=roll,
                  dice=', '.join(str(die) for die in dice), margin=f'{margin:+d}')
+
+    def _target_changed(self, *_):
+        self.output.configure(text='')
+        self.error.configure(text='')
+        self.app.gm_dice_last_checks.pop(self.contest, None)
 
     def run(self, event=None):
         values = []
@@ -99,6 +107,8 @@ class DiceCheckDialog(tk.Toplevel):
             if value:
                 values.append(value)
         if len(values) != len(self.targets):
+            self.output.configure(text='')
+            self.app.gm_dice_last_checks.pop(self.contest, None)
             self.error.configure(text=t('gm_dice_check_bad_target'))
             return 'break' if event is not None else None
         self.error.configure(text='')
@@ -131,7 +141,8 @@ class DiceCheckDialog(tk.Toplevel):
             outcome = ('critical_success' if result['critical_success'] else
                        'critical_failure' if result['critical_failure'] else
                        'success' if result['success'] else 'failure')
-            lines = [self._roll_line(values[0], first, dice_a, values[0] - first),
+            margin = signed_roll_margin(values[0], first, result['success'])
+            lines = [self._roll_line(values[0], first, dice_a, margin),
                      t('gm_dice_check_' + outcome)]
         self.output.configure(text='\n'.join(lines))
 

@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
-import os
+import math
+from dataclasses import is_dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 import re
-from typing import Any, Callable, Dict, Generic, Iterable, List, Mapping, Optional, TypeVar
+from typing import Any, Callable, Dict, Generic, Iterable, List, Mapping, Optional, TypeVar, get_args, get_origin, get_type_hints
 
 from calculators.injury import ArmorRecord
 from calculators.melee_combat import MeleeWeaponRecord, StyleRecord, TechniqueRecord
+from utils.local_json import quarantine_json, write_atomic_json
 from utils.weapon_catalog import application_data_dir
 
 
@@ -21,11 +24,27 @@ STYLE_CATALOG_SCHEMA = "gurps-calculadora.style-catalog.v1"
 T = TypeVar("T")
 
 
-def _atomic_json(path: Path, document: Mapping[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(document, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+@lru_cache(maxsize=None)
+def _record_fields(kind):
+    return tuple(get_type_hints(kind).items())
+
+
+def _typed(value, kind):
+    """Check normalized custom records before search or a widget consumes them."""
+    if kind is Any:
+        return True
+    if kind is float:
+        return type(value) in (int, float) and math.isfinite(value)
+    origin = get_origin(kind)
+    if origin is list:
+        item_type, = get_args(kind)
+        return isinstance(value, list) and all(_typed(item, item_type) for item in value)
+    if origin is dict:
+        key_type, item_type = get_args(kind)
+        return isinstance(value, dict) and all(_typed(k, key_type) and _typed(v, item_type)
+                                               for k, v in value.items())
+    return type(value) is kind and (not is_dataclass(kind) or all(
+        _typed(getattr(value, field), typ) for field, typ in _record_fields(kind)))
 
 
 def _custom_identifier(name: str, kind: str) -> str:
@@ -41,15 +60,29 @@ class _Catalog(Generic[T]):
         self.factory = factory
         self.builtin_path = builtin_path
         self.user_path = user_path
-        self.builtin = self._records(self._read_document(builtin_path))
+        self.builtin = self._records(self._read_document(builtin_path), embedded=True)
         self.custom: List[T] = []
-        if load_user and user_path.exists():
-            self.custom = self._records(self._read_document(user_path))
+        self.load_warning: Optional[Path] = None
+        self._writes_blocked = False
+        if load_user:
+            try:
+                self.custom = self._records(self._read_document(user_path))
+            except FileNotFoundError:
+                pass  # A fresh profile does not yet have a custom catalog.
+            except OSError:
+                self.load_warning = user_path
+                self._writes_blocked = True
+            except ValueError:
+                try:
+                    self.load_warning = quarantine_json(user_path)
+                except OSError:
+                    self.load_warning = user_path
+                    self._writes_blocked = True
 
     def _read_document(self, path: Path) -> Dict[str, Any]:
         try:
             document = json.loads(Path(path).read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        except (ValueError, RecursionError) as exc:
             raise ValueError("invalid_catalog_json") from exc
         if not isinstance(document, dict) or document.get("schema") != self.schema:
             raise ValueError("invalid_catalog_schema")
@@ -57,13 +90,20 @@ class _Catalog(Generic[T]):
             raise ValueError("invalid_catalog_records")
         return document
 
-    def _records(self, document: Mapping[str, Any]) -> List[T]:
+    def _records(self, document: Mapping[str, Any], *, embedded=False) -> List[T]:
         records = []
         identifiers = []
         for value in document[self.key]:
             if not isinstance(value, Mapping):
                 raise ValueError("invalid_catalog_record")
-            record = self.factory(value)
+            try:
+                record = self.factory(value)
+                if not embedded and not _typed(record, type(record)):
+                    raise ValueError("invalid_catalog_record")
+                if isinstance(record, MeleeWeaponRecord) and not record.damage_modes:
+                    raise ValueError("incomplete_catalog_record")
+            except (TypeError, KeyError, AttributeError, RecursionError, OverflowError) as exc:
+                raise ValueError("invalid_catalog_record") from exc
             identifier = getattr(record, "identifier", "")
             name = getattr(record, "name", "")
             if not identifier or not name:
@@ -93,11 +133,10 @@ class _Catalog(Generic[T]):
 
     def save_custom(self, record: T, kind: str) -> None:
         if not getattr(record, "identifier").startswith("custom."):
-            setattr(record, "identifier", _custom_identifier(getattr(record, "name"), kind))
+            record = replace(record, identifier=_custom_identifier(getattr(record, "name"), kind))
         existing = {getattr(item, "identifier"): item for item in self.custom}
         existing[getattr(record, "identifier")] = record
-        self.custom = sorted(existing.values(), key=lambda item: getattr(item, "identifier"))
-        _atomic_json(self.user_path, self._document(self.custom))
+        self._commit(existing.values())
 
     def import_file(self, path: Path) -> int:
         imported = self._records(self._read_document(Path(path)))
@@ -108,12 +147,23 @@ class _Catalog(Generic[T]):
                 identifier = "custom.imported." + identifier
                 setattr(item, "identifier", identifier)
             existing[identifier] = item
-        self.custom = sorted(existing.values(), key=lambda item: getattr(item, "identifier"))
-        _atomic_json(self.user_path, self._document(self.custom))
+        self._commit(existing.values())
         return len(imported)
 
+    def _commit(self, records: Iterable[T]) -> None:
+        if self._writes_blocked:
+            raise PermissionError(str(self.user_path))
+        candidate = sorted(records, key=lambda item: getattr(item, "identifier"))
+        document = self._document(candidate)
+        self._records(document)
+        write_atomic_json(self.user_path, document)
+        self.custom = candidate
+
     def export_file(self, path: Path, records: Optional[Iterable[T]] = None) -> None:
-        _atomic_json(Path(path), self._document(list(records) if records is not None else self.custom))
+        path = Path(path)
+        if self.load_warning is not None and path.resolve() == self.load_warning.resolve():
+            raise PermissionError(str(path))
+        write_atomic_json(path, self._document(list(records) if records is not None else self.custom))
 
 
 def _source_priority(source: str) -> int:

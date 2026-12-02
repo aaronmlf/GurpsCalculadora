@@ -4,9 +4,14 @@ Calculadora multi-ferramentas para o sistema **GURPS 4th Edition** construída c
 
 Versão atual: **v1.6.0**. Interface gráfica em **Português (BR)** e **Inglês**, com perfis Basic, Realista e Cinematográfico claramente separados.
 
-**Pacote local `v1.6.0-ajustes.2`:** inclui as regressões da auditoria de regras e interface.
-Se o catálogo pessoal de veículos estiver ilegível, o aplicativo abre com os veículos
-incorporados e informa o caminho do arquivo preservado. Em Cenários, duas fichas
+**Pacote local `v1.6.0-ajustes.3`:** o aplicativo continua abrindo com os registros
+incorporados se um catálogo pessoal de veículos, armaduras, armas corpo a corpo,
+técnicas ou estilos estiver corrompido, e informa onde o original foi preservado.
+Sangramento respeita os limiares de morte; Magia e Psi não aplicam efeitos à
+sessão a partir de um agente incapacitado. A revisão também corrige Finta, o
+feedback das rolagens e o uso de Mapa, Aparência e Comparar em telas pequenas.
+
+Em Cenários, duas fichas
 diferentes com o mesmo ID no mesmo lote não são sobrepostas: importe separadamente
 a versão desejada. Uma atualização de ficha na biblioteca pede confirmação e não
 substitui os participantes que já estão no cenário.

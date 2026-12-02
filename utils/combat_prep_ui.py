@@ -9,7 +9,7 @@ from uuid import uuid4
 from calculators.combat_library import clean_name, combatant_from_imported
 from utils.i18n import t
 from utils.ui_preferences import BATTLE_MAP_TOOL
-from utils.ranged_layout import flow_buttons, wrap_label
+from utils.ranged_layout import bind_scroll_children, flow_buttons, scroll_body, wrap_label
 
 
 def _integer(value):
@@ -18,49 +18,6 @@ def _integer(value):
     if not 1 <= len(digits) <= 10 or not digits.isascii() or not digits.isdecimal():
         raise ValueError('encounter_bad_number')
     return int(raw)
-
-
-def _scroll_body(parent, background):
-    canvas = tk.Canvas(parent, background=background, highlightthickness=0)
-    scrollbar = ttk.Scrollbar(parent, command=canvas.yview)
-    scrollbar.pack(side='right', fill='y')
-    canvas.pack(side='left', fill='both', expand=True)
-    canvas.configure(yscrollcommand=scrollbar.set)
-    body = ttk.Frame(canvas, padding=10)
-    window = canvas.create_window(0, 0, anchor='nw', window=body)
-    body.bind('<Configure>', lambda _event: canvas.configure(scrollregion=canvas.bbox(window)))
-    canvas.bind('<Configure>', lambda event: canvas.itemconfigure(window, width=event.width))
-    return body, canvas
-
-
-def _scroll_children(parent, canvas):
-    def wheel(event):
-        direction = -1 if event.num == 4 else 1 if event.num == 5 else (-1 if event.delta > 0 else 1)
-        canvas.yview_scroll(direction, 'units')
-        return 'break'
-
-    def focus(event):
-        widget = event.widget
-        top = widget.winfo_rooty() - canvas.winfo_rooty()
-        bottom = top + widget.winfo_height()
-        height = canvas.winfo_height()
-        bounds = canvas.bbox('all')
-        if bounds and bounds[3] > 0:
-            if top < 0:
-                canvas.yview_moveto(canvas.canvasy(top) / bounds[3])
-            elif bottom > height:
-                canvas.yview_moveto(canvas.canvasy(bottom - height) / bounds[3])
-
-    def walk(widget):
-        if not isinstance(widget, (ttk.Treeview, tk.Text, ttk.Scrollbar)):
-            for sequence in ('<MouseWheel>', '<Button-4>', '<Button-5>'):
-                widget.bind(sequence, wheel)
-            if isinstance(widget, (ttk.Entry, ttk.Combobox, ttk.Button, ttk.Menubutton)):
-                widget.bind('<FocusIn>', focus)
-            for child in widget.winfo_children():
-                walk(child)
-
-    walk(parent)
 
 
 def _tree(parent, headings, selectmode='browse'):
@@ -124,7 +81,7 @@ class ResourceEditor(tk.Toplevel):
         ])
         area = ttk.Frame(self)
         area.pack(fill='both', expand=True)
-        body, self.canvas = _scroll_body(area, self.app.colors['bg'])
+        body, self.canvas = scroll_body(area, self.app.colors['bg'])
         self.values = ttk.Frame(body)
         self.values.pack(fill='x')
         self.current_hp = self._value_row(self.values, 'HP', participant.max_hp, participant.current_hp)
@@ -142,7 +99,7 @@ class ResourceEditor(tk.Toplevel):
             wrap_label(ttk.Label(self.pool_form, text=t(key))).pack(fill='x')
             ttk.Entry(self.pool_form, textvariable=value).pack(fill='x', pady=(2, 5))
         ttk.Button(self.pool_form, text=t('encounter_add_pool'), command=self._append_pool).pack(anchor='w')
-        _scroll_children(self.canvas, self.canvas)
+        bind_scroll_children(self.canvas, self.canvas)
         self.grab_set()
 
     def _value_row(self, parent, label, maximum, current):
@@ -167,7 +124,7 @@ class ResourceEditor(tk.Toplevel):
         key = 'manual-' + uuid4().hex
         self.pools[key] = {'label': label, 'maximum': maximum, 'current': current}
         self.currents[key] = self._value_row(self.values, label, maximum, current)
-        _scroll_children(self.values.winfo_children()[-1], self.canvas)
+        bind_scroll_children(self.values.winfo_children()[-1], self.canvas)
         return key
 
     def _append_pool(self):
@@ -230,9 +187,9 @@ class CombatPrepWindow(tk.Toplevel):
     def _page(self, key, build):
         page = ttk.Frame(self.pages)
         self.pages.add(page, text=t(key))
-        body, canvas = _scroll_body(page, self.app.colors['bg'])
+        body, canvas = scroll_body(page, self.app.colors['bg'])
         build(body)
-        _scroll_children(canvas, canvas)
+        bind_scroll_children(canvas, canvas)
         return page
 
     def _guard(self, handler):

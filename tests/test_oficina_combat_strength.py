@@ -5,7 +5,8 @@ from tkinter import ttk
 import unittest
 from unittest.mock import patch
 
-from tests.tk_support import assert_reachable_button, assert_workbench_reflow, requires_tk, size_test_window
+from tests.tk_support import (assert_reachable_button, assert_workbench_reflow, requires_tk,
+                              set_test_dpi, size_test_window)
 from utils.gui_form_state import descendants
 from utils.i18n import t
 
@@ -33,6 +34,7 @@ class CombatStrengthGeometryTests(unittest.TestCase):
 
     def test_melee_and_injury_have_reachable_actions_and_wheel_scrolling(self):
         app = self.app
+        set_test_dpi(self, app.root, 120)
         app.ui_preferences['font_size'] = 18
         for language in ('pt_BR', 'en_US'):
             app._change_language(language)
@@ -121,3 +123,35 @@ class CombatStrengthGeometryTests(unittest.TestCase):
                 app.root.update()
                 self.assertIn(t('strength_damage_result', original='5d+1', final='5d+6'),
                               app.strength_result_text.oficina_highlights)
+
+
+@requires_tk
+class FlowButtonGeometryTests(unittest.TestCase):
+    def test_long_caption_wraps_inside_one_row_then_regains_its_original_style(self):
+        import tkinter as tk
+        from utils.ranged_layout import flow_buttons
+
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        set_test_dpi(self, root, 120)
+        style = ttk.Style(root)
+        style.theme_use('clam')
+        style.configure('Primary.TButton', font=('Arial', 18), width=0)
+        root.geometry('720x300+0+0')
+        toolbar = ttk.Frame(root)
+        toolbar.place(x=0, y=0, width=650, height=240)
+        caption = 'Resolver agarramento'
+        button = ttk.Button(toolbar, text=caption, style='Primary.TButton')
+        flow_buttons(toolbar, [button])
+        root.update()
+        single_line_height = button.winfo_height()
+        required = button.winfo_reqwidth()
+        toolbar.place_configure(width=required - 30)
+        root.update()
+        self.assertEqual(button.cget('text'), caption)
+        self.assertLessEqual(button.winfo_reqwidth(), button.winfo_width())
+        self.assertGreater(button.winfo_height(), single_line_height)
+        toolbar.place_configure(width=required + 30)
+        root.update()
+        self.assertEqual(button.cget('style'), 'Primary.TButton')
+        self.assertEqual(button.winfo_height(), single_line_height)

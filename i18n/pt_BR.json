@@ -2594,7 +2594,7 @@
     "map_players_short": "Jogadores",
     "map_zoom_in": "Aproximar (+)",
     "map_zoom_out": "Afastar (−)",
-    "map_need_pair_short": "Sem medida",
+    "map_need_pair_short": "Sem par",
     "map_place": "Colocar",
     "map_place_click": "Clique numa célula para colocar {name}.",
     "map_place_click_short": "Clique numa célula.",

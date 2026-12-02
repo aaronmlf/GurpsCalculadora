@@ -2594,7 +2594,7 @@
     "map_players_short": "Players",
     "map_zoom_in": "Zoom in (+)",
     "map_zoom_out": "Zoom out (−)",
-    "map_need_pair_short": "No distance",
+    "map_need_pair_short": "No pair",
     "map_place": "Place",
     "map_place_click": "Click a cell to place {name}.",
     "map_place_click_short": "Click a cell to place.",

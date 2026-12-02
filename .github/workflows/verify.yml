@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      package_tag:
+        description: 'Optional local package label (does not create a Git tag); retain verified Windows ZIPs for 1 day'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -22,6 +27,8 @@ jobs:
             target: Windows
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
+    env:
+      PACKAGE_TAG: ${{ inputs.package_tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,7 +44,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y binutils xvfb xauth tk
           python -m pip install --no-deps -r packaging/requirements-build.txt
-          xvfb-run -a -s '-screen 0 1600x1080x24' python tools/build_archives.py
+          args=()
+          if [[ -n "$PACKAGE_TAG" ]]; then args=(--tag "$PACKAGE_TAG"); fi
+          xvfb-run -a -s '-screen 0 1600x1080x24' python tools/build_archives.py "${args[@]}"
       - if: runner.os == 'Windows'
         name: Test and build on Windows
         shell: pwsh
@@ -48,4 +57,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install --no-deps -r packaging/requirements-build.txt -r packaging/requirements-build-windows.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/build_archives.py
+          if ($env:PACKAGE_TAG) {
+            python tools/build_archives.py --tag "$env:PACKAGE_TAG"
+          } else {
+            python tools/build_archives.py
+          }
+          exit $LASTEXITCODE
+      - if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.package_tag != ''
+        name: Retain the verified native Windows package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-windows-x64
+          path: dist/releases/*/windows/*
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0

@@ -7,9 +7,10 @@ import time
 import unittest
 from unittest.mock import patch
 
-from tests.tk_support import assert_workbench_reflow, requires_tk
+from tests.tk_support import assert_workbench_reflow, requires_tk, set_test_dpi
 from utils.gm_dice import DiceRollError, roll_dice
 from utils.gm_dice_preferences import DiceExpressions
+from utils.i18n import t
 from utils.ui_preferences import load_ui_preferences
 
 
@@ -21,10 +22,11 @@ class GMDiceGuiTests(unittest.TestCase):
         self.paths = patch('main.application_data_dir', return_value=Path(self.directory.name))
         self.paths.start()
         self.app = GURPSCalculator()
+        self.addCleanup(self._cleanup_app)
         self.app.choose_tool(15)
         self.app.root.update()
 
-    def tearDown(self):
+    def _cleanup_app(self):
         if self.app._gm_dice_job:
             self.app.gm_dice_panel.cancel()
             self.wait_for_job()
@@ -71,6 +73,7 @@ class GMDiceGuiTests(unittest.TestCase):
 
     def test_roll_controls_and_results_reflow_without_horizontal_clipping(self):
         app = self.app
+        set_test_dpi(self, app.root, 120)
         app.ui_preferences['font_size'] = 18
         for language in ('pt_BR', 'en_US'):
             with self.subTest(language=language):
@@ -85,9 +88,14 @@ class GMDiceGuiTests(unittest.TestCase):
                 app.root.update()
                 self.assertEqual(panel.total['text'], '124')
                 self.assertIn('#100=1', panel.output.get('1.0', 'end-1c'))
+                # Maximum-size rolls have six digits in the total page count;
+                # exercise their layout without generating ten million values.
+                self.assertTrue(panel.pages_label.winfo_ismapped())
+                panel.pages_label.configure(text=t('gm_dice_pages', pages=100000))
+                app.root.update_idletasks()
                 for button in (panel.roll_button, *panel.quick_buttons, panel.copy_button,
                                panel.export_button, panel.clear_button, panel.previous,
-                               panel.next, panel.page_entry, panel.go):
+                               panel.next, panel.page_entry, panel.pages_label, panel.go):
                     self.assertTrue(button.winfo_ismapped())
                     self.assertGreaterEqual(button.winfo_rootx(), panel.canvas.winfo_rootx())
                     self.assertLessEqual(button.winfo_rootx() + button.winfo_width(),

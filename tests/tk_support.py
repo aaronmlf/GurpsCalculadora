@@ -27,6 +27,13 @@ def requires_tk(case):
     return unittest.skipIf(bool(reason), f'Tk unavailable: {reason}')(case)
 
 
+def set_test_dpi(case, root, dpi):
+    """Apply DPI for this test only; scaling can be shared across Tk roots on X11."""
+    original = root.tk.call('tk', 'scaling')
+    case.addCleanup(root.tk.call, 'tk', 'scaling', original)
+    root.tk.call('tk', 'scaling', dpi / 72)
+
+
 def size_test_window(window, width, height):
     """Exercise wide/narrow layouts without placing the window beyond a CI desktop."""
     max_w, max_h = window.maxsize()

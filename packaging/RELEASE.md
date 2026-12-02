@@ -49,6 +49,16 @@ pode usar `--tag v1.6.0-verificacao.1` se a versão atual for `1.6.0`.
 Uma tag de outra versão é recusada. Uma pasta de release existente
 nunca é sobrescrita.
 
+Para validar um pacote no Windows nativo, abra **Actions → Verify desktop
+packages → Run workflow**, selecione a branch exata e informe o mesmo rótulo
+em `package_tag`. Os dois jobs rodam a suíte e exercitam seus executáveis.
+Após sucesso, o artefato temporário `verified-windows-x64` contém os ZIPs,
+o manifesto e os checksums produzidos no Windows; fica disponível por um dia.
+Isso não cria tag no Git nem publica release. Ao combinar com uma build Linux
+local, confira o `source_sha256` dos dois manifestos antes de atualizar os
+executáveis. Use os finais de linha definidos em `.gitattributes` também no
+diretório de build (inclusive CRLF no arquivo `.bat`).
+
 O fluxo copia exclusivamente as entradas revisadas em
 `source-files.txt` e `resources.txt` para uma pasta temporária. Roda
 os testes e PyInstaller a partir da mesma cópia, verifica arquitetura e

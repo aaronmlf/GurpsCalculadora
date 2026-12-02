@@ -253,15 +253,17 @@ class GMDicePanel(RangedWorkbench):
         flow_buttons(pages, [self.previous, self.next])
         jump = ttk.Frame(self.result_details)
         jump.pack(fill='x', pady=(0, 8))
-        jump.columnconfigure(4, weight=1)
+        # Keep the captions above the editable row. At large DPI, a fixed
+        # label + entry + page count + button can be wider than the viewport.
+        jump.columnconfigure(0, weight=1)
         ttk.Label(jump, text=t('gm_dice_page')).grid(row=0, column=0, sticky='w')
         self.page_entry = ttk.Entry(jump, textvariable=app.gm_dice_page, width=7)
-        self.page_entry.grid(row=0, column=1, sticky='ew', padx=5)
+        self.page_entry.grid(row=1, column=0, sticky='ew', padx=(0, 5))
         self.page_entry.bind('<Return>', self.go_to_page)
         self.go = ttk.Button(jump, text=t('gm_dice_go'), command=self.go_to_page)
-        self.go.grid(row=0, column=3, padx=(5, 0))
+        self.go.grid(row=1, column=1, sticky='e')
         self.pages_label = ttk.Label(jump)
-        self.pages_label.grid(row=0, column=2)
+        self.pages_label.grid(row=0, column=1, sticky='e')
 
         details = ttk.Frame(self.result_details)
         details.pack(fill='both', expand=True)

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from calculators.vehicles import (SpacecraftRecord, VehicleEngine, VehicleMovementInput, VehicleRecord,
                                   VehicleSession, VehicleState)
-from tests.tk_support import requires_tk
+from tests.tk_support import requires_tk, set_test_dpi
 from utils.gui_form_state import descendants
 from utils.i18n import t
 from utils.vehicle_combat_ui import vehicle_choices
@@ -122,7 +122,7 @@ class VehicleSocialBattleGuiTests(unittest.TestCase):
 
     def test_narrow_actions_and_movement_labels_remain_legible(self):
         app = self.app
-        app.root.tk.call('tk', 'scaling', 120 / 72)
+        set_test_dpi(self, app.root, 120)
         app.ui_preferences['font_size'] = 18
         app.root.geometry('800x600')
         for lang in ('pt_BR', 'en_US'):

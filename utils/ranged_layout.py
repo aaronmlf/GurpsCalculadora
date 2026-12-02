@@ -148,12 +148,33 @@ def flow_buttons(parent, buttons):
     """Wrap actions to width; return a refit callback for dynamic labels."""
     rows = [ttk.Frame(parent) for _ in buttons]
     arranged = None
+    fitted = None
+    wrapped = {}
+    style = ttk.Style(parent)
 
     def fit(event=None):
-        nonlocal arranged
+        nonlocal arranged, fitted
         if event is not None and not parent.winfo_viewable():
             return
         width = parent.winfo_width()
+        # Moving a button to its own row is insufficient when its translated
+        # caption alone exceeds that row (e.g. at 120 DPI). Wrap the native
+        # label element, keeping the original text, action and accessibility.
+        signature = (width, tuple(button.cget('text') for button in buttons))
+        if width > 48 and fitted != signature:
+            fitted = signature
+            for button in buttons:
+                if button in wrapped:
+                    button.configure(style=wrapped.pop(button))
+                if button.winfo_reqwidth() + 8 <= width:
+                    continue
+                base = button.cget('style') or button.winfo_class()
+                limit = max(16, (width - 48) // 16 * 16)
+                name = f'Flow{limit}.{base}'
+                if not style.lookup(name, 'wraplength'):
+                    style.configure(name, wraplength=limit)
+                wrapped[button] = button.cget('style')
+                button.configure(style=name)
         previous_rows = {button: index for index, row in enumerate(arranged or ()) for button in row}
         groups = [[]]
         used = 0

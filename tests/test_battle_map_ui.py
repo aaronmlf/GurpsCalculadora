@@ -11,7 +11,7 @@ from unittest.mock import patch
 from calculators.combat_session import CombatSession
 from calculators.injury import CombatantState
 from tests.test_battle_map_view import png
-from tests.tk_support import requires_tk
+from tests.tk_support import requires_tk, set_test_dpi
 from utils.battle_map_assets import BattleMapAssetError
 from utils.ui_preferences import BATTLE_MAP_TOOL
 
@@ -107,7 +107,7 @@ class BattleMapControlTests(unittest.TestCase):
         from utils.i18n import t
 
         app = self.app
-        app.root.tk.call('tk', 'scaling', 120 / 72)
+        set_test_dpi(self, app.root, 120)
         app.root.geometry('800x600+0+0')
         app.ui_preferences.update(font_size=18, sidebar_hidden=False)
         for language in ('pt_BR', 'en_US'):

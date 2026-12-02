@@ -3,7 +3,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from tests.tk_support import requires_tk
+from tests.tk_support import requires_tk, set_test_dpi
 from utils.ui_preferences import load_ui_preferences, save_ui_preferences
 from utils.ui_theme import contrast, make_palette
 
@@ -46,7 +46,7 @@ class OficinaAppearanceTests(unittest.TestCase):
             app = GURPSCalculator()
             self.addCleanup(app.root.destroy)
             root = app.root
-            root.tk.call('tk', 'scaling', 120 / 72)
+            set_test_dpi(self, root, 120)
             root.geometry('800x600+0+0')
             app.ui_preferences['font_size'] = 18
             for language in ('pt_BR', 'en_US'):

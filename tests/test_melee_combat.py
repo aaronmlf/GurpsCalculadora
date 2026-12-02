@@ -148,6 +148,34 @@ class MeleeCombatTests(unittest.TestCase):
         self.assertEqual(result.attacks, [])
         self.assertEqual(result.pending_effects[0]["kind"], "evaluate")
 
+    def test_incapacitated_fiche_cannot_evaluate_or_grapple(self):
+        for state in (CombatantState(dead=True), CombatantState(unconscious=True),
+                      CombatantState(conditions=["mortal_wound"])):
+            with self.subTest(state=state):
+                self.assertIn("actor_incapacitated", self.engine.resolve(
+                    self.data(attacker=state, maneuver="evaluate")).errors)
+                self.assertIn("actor_incapacitated", GrapplingEngine().resolve(
+                    GrappleActionInput(actor=state,target=self.target,action="grapple")).errors)
+
+    def test_check_occurs_before_maneuver_and_respecting_do_nothing_exemption(self):
+        self.attacker.current_hp=-10
+        self.attacker.ht=12
+        result=self.engine.resolve(self.data(maneuver="change_posture",new_posture="kneeling",turn_roll=12))
+        self.assertIsNone(result.attacker_delta.posture)
+        self.assertTrue(result.attacker_delta.set_unconscious)
+        self.assertEqual(result.pending_effects[0]["target"],11)
+        self.assertIsNone(self.engine.resolve(self.data(maneuver="do_nothing")).attacker_delta.turn_roll)
+
+    def test_first_defense_after_resting_checks_consciousness_without_spending_turn(self):
+        self.target.current_hp = -10
+        self.target.conditions=["resting_without_defense"]
+        r=self.engine.resolve(self.data(attack_rolls=[10], defense_rolls=[3], defense_consciousness_roll=10),
+                              resolve_damage=False)
+        self.assertIsNone(r.attacks[0]["defense"])
+        self.assertTrue(r.state_delta.set_unconscious)
+        self.assertIn("resting_without_defense",r.state_delta.remove_conditions)
+        self.assertFalse(self.target.unconscious)
+
     def test_feint_resolves_quick_contest_without_dealing_damage(self):
         data = self.data(maneuver="feint", feint_target_skill=12, feint_roll=8, feint_target_roll=11)
         result = self.engine.resolve(data)
@@ -161,7 +189,7 @@ class MeleeCombatTests(unittest.TestCase):
         follow_up = self.engine.resolve(self.data(
             feint_defense_penalty=7, feint_condition="feint:a:7",
             rapid_strike_attacks=2, attack_rolls=[10, 10], defense_rolls=[10, 10],
-        ))
+        ), resolve_damage=False)
         self.assertEqual(follow_up.attacks[0]["defense"]["target"], 2)
         self.assertEqual(follow_up.attacks[1]["defense"]["target"], 9)
         self.assertIn("feint:a:7", follow_up.state_delta.remove_conditions)

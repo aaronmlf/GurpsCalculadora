@@ -66,6 +66,42 @@ class MagicPowersWorkbenchTests(unittest.TestCase):
         app.root.update()
         self.assertTrue(app.magic_system_picker.get().startswith(t('value_ceremonial')))
 
+    def test_resolved_magic_card_and_only_required_resistance_fields(self):
+        app = self.app
+        for lang in ('pt_BR', 'en_US'):
+            app._change_language(lang)
+            self.select(10)
+            app.magic_spell.set(next(k for k,v in app._magic_map.items() if v.identifier == 'spell.light'))
+            app.magic_skill.set('12')
+            app.magic_resisted.set(False)
+            summaries = []
+            for total, outcome in ((3, 'critical_success'), (18, 'critical_failure')):
+                with patch('calculators.magic.roll_3d6', return_value=(total, [])):
+                    self.button(10, 'common_resolve').invoke()
+                app.root.update()
+                text = app.magic_result_text.summary_label.cget('text')
+                self.assertIn(t('gm_dice_check_' + outcome), text)
+                summaries.append(text)
+            self.assertNotEqual(*summaries)
+            app.magic_spell.set(next(k for k,v in app._magic_map.items() if v.identifier == 'spell.command'))
+            app.magic_waives_resistance.set(True)
+            app.magic_resistance.set('')
+            with patch.object(app.spell_calc, 'calculate', wraps=app.spell_calc.calculate) as calc:
+                self.button(10, 'common_calculate').invoke()
+            self.assertIsNone(calc.call_args.args[0].resistance)
+            self.select(11)
+            app.power_psi.set(next(k for k,v in app._psi_map.items() if v.operational_model == 'mental_surgery'))
+            app.power_target_willing.set(True)
+            app.power_resistance.set('')
+            app.power_contact.set('skin')
+            with patch.object(app.psi_calc, 'calculate', wraps=app.psi_calc.calculate) as calc:
+                self.button(11, 'common_calculate').invoke()
+            self.assertIsNone(calc.call_args.args[0].resistance)
+            app.power_target_willing.set(False)
+            with patch.object(app.psi_calc, 'calculate') as calc:
+                self.button(11, 'common_calculate').invoke()
+            calc.assert_not_called()
+
     def test_catalog_filters_independent_persistent_and_empty_is_explicit(self):
         app = self.app
         self.select(10)

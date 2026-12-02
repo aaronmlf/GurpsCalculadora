@@ -14,6 +14,7 @@ Regras do Basic Set Revised (p. 378):
 - Equilíbrio Perfeito: +4 na rolagem
 """
 from typing import Any, Dict, Optional
+from utils.dice_roller import evaluate_success_roll
 
 
 class KnockbackCalculator:
@@ -103,7 +104,7 @@ class KnockbackCalculator:
         else:
             effective_st = target_st
 
-        if target_st is not None and target_st <= 3:
+        if effective_st <= 3:
             # ST 3 ou menos: 1 jarda por ponto de dano
             yards_back = knockback_damage
         else:
@@ -181,15 +182,16 @@ class KnockbackCalculator:
         result["effective_skill"] = effective
         
         # Verifica sucesso
-        if roll_result <= effective:
+        check = evaluate_success_roll(effective, roll_result)
+        if check["success"]:
             result["success"] = True
-            result["margin"] = effective - roll_result
+            result["margin"] = max(0, effective - roll_result)
             result["message"] = f"Sucesso! Margem: {result['margin']}"
         else:
             result["success"] = False
             result["fall_down"] = True
             result["outcome"] = "fall"
-            result["margin"] = roll_result - effective
+            result["margin"] = max(1, roll_result - effective)
             result["message"] = f"Falhou! Cai no chão. Margem: {result['margin']}"
         
         return result

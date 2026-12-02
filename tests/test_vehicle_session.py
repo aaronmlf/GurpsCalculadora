@@ -61,3 +61,31 @@ class VehicleSessionTests(unittest.TestCase):
         result = VehicleEngine().calculate_movement(VehicleMovementInput(state, duration_seconds=.5))
         session.apply_movement('v', result)
         self.assertEqual(session.elapsed_seconds, .5)
+
+    def test_split_movements_preserve_resources_velocity_and_time(self):
+        for record, env in (
+            (VehicleRecord('car', 'Car', 'Custom', '-', fuel_hours=1, move_acceleration=.12345), 'road'),
+            (SpacecraftRecord('ship', 'Ship', 'Custom', '-', acceleration_g=.5, delta_v_mps=3.5), 'space'),
+        ):
+            def move(times):
+                session = VehicleSession({})
+                for seconds in times:
+                    state = session.state_for(record)
+                    result = VehicleEngine().calculate_movement(VehicleMovementInput(state, seconds, environment=env))
+                    session.apply_movement(record.identifier, result, state)
+                return session.vehicles[record.identifier], session.elapsed_seconds
+            split, t1 = move([.004] * 10)
+            whole, t2 = move([.04])
+            self.assertAlmostEqual(t1, t2, places=12)
+            for name in ('speed_yards_per_second', 'fuel_remaining', 'delta_v_remaining_mps'):
+                if getattr(whole, name) is not None:
+                    self.assertAlmostEqual(getattr(split, name), getattr(whole, name), places=12)
+
+    def test_preview_and_commit_agree_at_small_remaining_fuel(self):
+        vehicle = VehicleRecord('car', 'Car', 'Custom', '-', fuel_hours=1)
+        state = VehicleState(vehicle, fuel_remaining=.00028)
+        result = VehicleEngine().calculate_movement(VehicleMovementInput(state, duration_seconds=1))
+        self.assertTrue(result.valid, result.errors)
+        session = VehicleSession({})
+        session.apply_movement('car', result, state)
+        self.assertAlmostEqual(session.vehicles['car'].fuel_remaining, .00028 - 1/3600, places=15)

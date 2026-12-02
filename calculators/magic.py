@@ -120,8 +120,7 @@ class SpellRecord:
 
     @property
     def requires_resistance(self) -> bool:
-        return self.spell_class == 'resisted' or (self.spell_class in {'regular', 'area', 'information'}
-                                                and bool(self.resistance_notation))
+        return self.spell_class == 'resisted' or bool(self.resistance_notation)
 
     @property
     def catalog_status(self) -> str:
@@ -313,7 +312,8 @@ class SpellcastingEngine:
         cost = math.ceil(cost * max(0, data.energy_multiplier))
         # Standard high-skill reductions do not apply to Blocking or ceremonial casting.
         reduction = 0
-        if data.system == "standard" and data.spell.spell_class != "blocking":
+        individual_ritual = data.system in {"standard", "clerical"}
+        if individual_ritual and data.spell.spell_class != "blocking":
             reduction = max(0, (ritual_skill - 15) // 5 + 1) if ritual_skill >= 15 else 0
             cost = max(0, cost - reduction)
             if reduction:
@@ -329,9 +329,12 @@ class SpellcastingEngine:
         forecast = (maintenance or 0) * data.maintenance_cycles
         if maintaining:
             cost = maintenance or 0
-        casting_time = 0 if maintaining else max(1, math.ceil(data.spell.casting_time_seconds * max(0.01, data.time_multiplier)))
-        if not maintaining and data.system == "standard" and data.spell.spell_class not in {"missile", "blocking"} and ritual_skill >= 20:
-            casting_time = max(1, math.ceil(casting_time / (2 ** max(1, (ritual_skill - 15) // 5))))
+        casting_time = 0 if maintaining or data.spell.spell_class == "blocking" else max(1, math.ceil(data.spell.casting_time_seconds * max(0.01, data.time_multiplier)))
+        if not maintaining and individual_ritual and data.spell.spell_class != "blocking":
+            if ritual_skill <= 9:
+                casting_time *= 2
+            elif ritual_skill >= 20 and data.spell.spell_class != "missile":
+                casting_time = max(1, math.ceil(casting_time / (2 ** max(1, (ritual_skill - 15) // 5))))
 
         available = data.resources.fp + data.resources.energy_reserve + data.resources.external_energy
         if data.system == "threshold":
@@ -383,6 +386,10 @@ class SpellcastingEngine:
                 cost = contributed
             casting_time *= 10
 
+        # Apply the limit to the *final* target, including ceremonial bonuses.
+        # Renewal is not a success roll.
+        if not maintaining and effective < 3:
+            errors.append('effective_skill_too_low')
         pending: List[Dict[str, Any]] = []
         effects = [] if maintaining else deepcopy(data.spell.effects)
         if not maintaining and data.spell.rule_model == 'minor_healing' and not errors:

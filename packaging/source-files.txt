@@ -47,6 +47,7 @@ packaging/resources.txt
 packaging/source-files.txt
 tests/__init__.py
 tests/test_archive_safety.py
+tests/test_audit_ajustes1.py
 tests/test_battle_aftermath.py
 tests/test_battle_context.py
 tests/test_battle_end.py

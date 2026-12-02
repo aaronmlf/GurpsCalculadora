@@ -304,9 +304,9 @@ class RangedResolutionTests(unittest.TestCase):
         custom = weapon(damage_modes=[DamageMode("2d", "pi+", armor_divisor=2, max_range=1000)])
         result = self.resolve(weapon=custom, target_dr=5, supplied_damage=[9, 9, 9])
         first = result.damages[0]
-        self.assertEqual(first["effective_dr"], 3)
-        self.assertEqual(first["penetrating_damage"], 6)
-        self.assertEqual(first["injury"], 9)
+        self.assertEqual(first["effective_dr"], 2)
+        self.assertEqual(first["penetrating_damage"], 7)
+        self.assertEqual(first["injury"], 10)
 
     def test_vitals_override_for_piercing_attack(self):
         result = self.resolve(hit_location="vitals", target_dr=2, supplied_damage=[8, 8, 8])

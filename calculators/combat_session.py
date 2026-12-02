@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 from uuid import uuid4
 
 from calculators.battle_map import BattleMap
-from calculators.injury import ArmorLayer, ArmorRecord, CombatantState, StateDelta, active_bleeding_wounds
+from calculators.injury import ArmorLayer, ArmorRecord, CombatantState, StateDelta, active_bleeding_wounds, resolve_consciousness
 from utils.dice_roller import evaluate_success_roll, roll_3d6
 from utils.local_json import quarantine_json, write_atomic_json
 
@@ -34,6 +34,7 @@ EDITABLE_STATE_FIELDS = frozenset({
 GRAPPLE_CONDITIONS = {"grappled", "pinned", "choked", "arm_lock", "leg_lock", "neck_lock"}
 COMBATANT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}\Z")
 TRANSIENT_ACTION_CONDITIONS = {
+    "resting_without_defense",
     "all_out_attack_no_defense",
     "committed_attack_defense_restrictions",
     "defensive_attack_parry_bonus",
@@ -78,13 +79,13 @@ def validated_combatant(state):
         raise ValueError("invalid_session_combatants")
     for attr in ("max_hp", "current_hp", "max_fp", "current_fp", "st", "dx", "iq", "ht",
                  "dodge", "parry", "block", "shock", "personal_seconds", "action_count",
-                 "size_modifier"):
+                 "size_modifier", "mortal_seconds"):
         if type(getattr(state, attr)) is not int:
             raise ValueError("invalid_session_combatants")
     move = state.basic_move
     speed = state.basic_speed
     if (not _valid_id(state.identifier) or not _valid_text(state.name, 128)
-            or state.max_hp < 1 or state.max_fp < 0
+            or state.max_hp < 1 or state.max_fp < 0 or not 0 <= state.mortal_seconds < 1800
             or (move is not None and (type(move) is not int or move < 0))
             or (speed is not None and (type(speed) not in (int, float)
                                        or speed < 0 or not math.isfinite(speed)))
@@ -455,6 +456,8 @@ class CombatSession:
             state.unconscious = delta.set_unconscious
         if delta.set_dead is not None:
             state.dead = delta.set_dead
+        if "mortal_wound" in delta.add_conditions and "mortal_wound" not in state.conditions:
+            state.mortal_seconds = 0
         CombatSession._append_unique(state.conditions, delta.add_conditions)
         state.conditions = [item for item in state.conditions if item not in delta.remove_conditions]
         state.wounds.extend(deepcopy(delta.wounds))
@@ -479,28 +482,15 @@ class CombatSession:
             CombatSession._sync_grapple_conditions(state, affected | {"grappled"})
 
     def apply(self, actor_id: str, target_id: str, delta: StateDelta,
-              label: str = "resolved_action", advance_action: bool = True) -> SessionEvent:
-        if actor_id not in self.combatants or target_id not in self.combatants:
-            raise KeyError("unknown_combatant")
-        candidate = self._candidate()
-        actor = candidate.combatants[actor_id]
-        target = candidate.combatants[target_id]
-        self._apply_delta_to_state(target, delta)
-        if advance_action:
-            actor.conditions = [
-                item for item in actor.conditions if item not in TRANSIENT_ACTION_CONDITIONS
-            ]
-            actor.action_count += 1
-            actor.personal_seconds += 1
-            actor.shock = 0
-        event = SessionEvent(actor_id=actor_id, target_id=target_id, label=label, delta=deepcopy(delta))
-        candidate._record(event)
-        self._commit(candidate)
-        return event
+              label: str = "resolved_action", advance_action: bool = True, *,
+              consciousness_roll: Optional[int] = None, do_nothing: bool = False) -> SessionEvent:
+        return self.apply_action(actor_id, target_id, delta, label=label, advance_action=advance_action,
+                                 consciousness_roll=consciousness_roll, do_nothing=do_nothing)
 
     def apply_action(self, actor_id: str, target_id: str, target_delta: StateDelta,
                      actor_delta: Optional[StateDelta] = None,
-                     label: str = "resolved_action", *, advance_action: bool = True) -> SessionEvent:
+                     label: str = "resolved_action", *, advance_action: bool = True,
+                     consciousness_roll: Optional[int] = None, do_nothing: bool = False) -> SessionEvent:
         """Atomically apply both sides of one action and create one undo step."""
 
         if actor_id not in self.combatants or target_id not in self.combatants:
@@ -508,11 +498,25 @@ class CombatSession:
         candidate = self._candidate()
         actor = candidate.combatants[actor_id]
         target = candidate.combatants[target_id]
-        self._apply_delta_to_state(target, target_delta)
         if advance_action:
+            if actor.incapacitated:
+                raise ValueError("actor_incapacitated")
+            resting = do_nothing or (actor_delta is not None and actor_delta.do_nothing)
+            if not resting and actor.consciousness_target() is not None:
+                check_delta = StateDelta()
+                die = actor_delta.turn_roll if actor_delta and actor_delta.turn_roll is not None else consciousness_roll
+                check = resolve_consciousness(actor, check_delta, die)
+                if not check["success"]:
+                    actor_delta, target_delta, label = check_delta, StateDelta(), "turn_collapse"
+                else:
+                    actor_delta = deepcopy(actor_delta) if actor_delta else StateDelta()
+                    actor_delta.turn_roll = check_delta.turn_roll
             actor.conditions = [
                 item for item in actor.conditions if item not in TRANSIENT_ACTION_CONDITIONS
             ]
+            if resting and actor.consciousness_target() is not None:
+                actor.conditions.append("resting_without_defense")
+        self._apply_delta_to_state(target, target_delta)
         if actor_delta is not None:
             self._apply_delta_to_state(actor, actor_delta)
         if advance_action:
@@ -535,7 +539,7 @@ class CombatSession:
         if outcome["success"]:
             delta.set_stunned = False
             delta.remove_conditions.append("stunned")
-        self.apply(combatant_id, combatant_id, delta, "do_nothing_stun_recovery")
+        self.apply(combatant_id, combatant_id, delta, "do_nothing_stun_recovery", do_nothing=True)
         return {"roll": chosen, "dice": dice, "target": state.ht, **outcome}
 
     def equip_armor(self, combatant_id: str, armor: ArmorRecord, replace: bool = False) -> None:
@@ -557,7 +561,8 @@ class CombatSession:
         candidate.combatants[combatant_id].armor.layers = []
         self._commit(candidate)
 
-    def advance_time(self, seconds: int, bleeding_rolls: Optional[Mapping[str, Sequence[int]]] = None) -> List[Dict[str, Any]]:
+    def advance_time(self, seconds: int, bleeding_rolls: Optional[Mapping[str, Sequence[int]]] = None,
+                     *, mortal_rolls: Optional[Mapping[str, int]] = None) -> List[Dict[str, Any]]:
         if seconds not in (30, 60):
             raise ValueError("time_step_must_be_30_or_60_seconds")
         candidate = self._candidate()
@@ -565,9 +570,27 @@ class CombatSession:
         candidate.elapsed_seconds += seconds
         new_minute = candidate.elapsed_seconds // 60
         results: List[Dict[str, Any]] = []
+        for identifier, state in candidate.combatants.items():
+            if state.dead or "mortal_wound" not in state.conditions:
+                continue
+            state.mortal_seconds += seconds
+            if state.mortal_seconds < 1800:
+                continue
+            state.mortal_seconds -= 1800
+            die = (mortal_rolls or {}).get(identifier)
+            chosen, dice = (die, None) if die is not None else roll_3d6()
+            outcome = evaluate_success_roll(state.ht, chosen)
+            if outcome["critical_success"] or not outcome["success"]:
+                state.conditions.remove("mortal_wound")
+                state.dead = not outcome["success"]
+                self._append_unique(state.conditions, ["dead" if state.dead else "incapacitated"])
+            results.append({"kind": "mortal_wound", "combatant": identifier, "target": state.ht,
+                            "roll": chosen, "dice": dice, **outcome})
         if new_minute > old_minute:
             supplied = bleeding_rolls or {}
             for identifier, state in candidate.combatants.items():
+                if state.dead:
+                    continue
                 rolls = list(supplied.get(identifier, []))
                 for index, wound in enumerate(active_bleeding_wounds(state.wounds)):
                     target = state.ht - wound.injury // 5

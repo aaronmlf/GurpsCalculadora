@@ -46,6 +46,26 @@ class TableWorkflowGuiTests(unittest.TestCase):
         path.write_text(json.dumps(document), encoding="utf-8")
         return path
 
+    def test_conflicting_ids_are_not_imported_until_selected_explicitly(self):
+        window = session_window(self.app)
+        first = self._sheet("One", "fixture-id", speed=5)
+        copy = first.with_name("copy.gcs")
+        data = json.loads(first.read_text(encoding='utf-8'))
+        data['profile']['name'] = 'Two'
+        copy.write_text(json.dumps(data), encoding='utf-8')
+        with patch('utils.combat_prep_ui.messagebox.showwarning') as warning:
+            report = window.import_paths((first, copy))
+            self.assertEqual([r.error for r in report], ['encounter_import_conflict'] * 2)
+            self.assertFalse(self.app.combat_library.imported)
+            warning.assert_called_once()
+            window.import_paths((first,))
+            with patch('utils.combat_prep_ui.messagebox.askyesno', return_value=False):
+                self.assertEqual(window.import_paths((copy,))[0].error, 'encounter_import_kept')
+            self.assertEqual(self.app.combat_library.imported['fixture-id'].name, 'One')
+            with patch('utils.combat_prep_ui.messagebox.askyesno', return_value=True):
+                self.assertIsNone(window.import_paths((copy,))[0].error)
+            self.assertEqual(self.app.combat_library.imported['fixture-id'].name, 'Two')
+
     def test_import_roster_edit_encounter_and_reopen_without_rewriting_sheets(self):
         app = self.app
         app.choose_tool("home")
@@ -262,8 +282,7 @@ class TableWorkflowGuiTests(unittest.TestCase):
                 app._change_language(language)
                 app.choose_tool(12)
                 app.root.update()
-                for label in (widget for widget in app.vehicle_movement_form.grid_slaves(column=0)
-                              if int(widget.grid_info()["columnspan"]) == 1):
+                for label in app.vehicle_movement_labels:
                     self.assertGreater(label.winfo_width(), 95)
                     self.assertLess(label.winfo_height(), 125)
                 for label in app.vehicle_combat_panel.speed_labels:

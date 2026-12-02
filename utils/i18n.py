@@ -113,3 +113,11 @@ def t(key: str, **kwargs) -> str:
         Texto traduzido
     """
     return get_i18n().t(key, **kwargs)
+
+
+def condition_text(value: str) -> str:
+    """Translate managed injury conditions without altering the GM's own labels."""
+    keys = {"mortal_wound": "injury_state_mortal_wound", "incapacitated": "injury_state_incapacitated",
+            "resting_without_defense": "injury_rest_without_defense", "dead": "ui_dead",
+            "stunned": "ui_stunned", "unconscious": "ui_unconscious"}
+    return t(keys[value]) if value in keys else value

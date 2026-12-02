@@ -12,6 +12,7 @@ from utils.dice_roller import evaluate_success_roll, roll_3d6
 from utils.gm_dice import DiceRollError, parse_dice, roll_dice
 from utils.gm_dice_preferences import DiceExpressions
 from utils.i18n import t
+from utils.gui_workspace import fit_dialog
 from utils.ranged_layout import Disclosure, RangedWorkbench, flow_buttons, wrap_label
 
 
@@ -46,10 +47,18 @@ class DiceCheckDialog(tk.Toplevel):
         self.contest = contest
         self.title(t('gm_dice_contest' if contest else 'gm_dice_check'))
         self.transient(panel.app.root)
-        self.geometry('470x390' if contest else '470x300')
-        self.minsize(360, 390 if contest else 300)
-        body = ttk.Frame(self, padding=14)
-        body.pack(fill='both', expand=True)
+        fit_dialog(self, self.app.root, (620, 580 if contest else 440), (360, 300))
+        actions = ttk.Frame(self, padding=(12, 6))
+        actions.pack(side='bottom', fill='x')
+        self.canvas = canvas = tk.Canvas(self, highlightthickness=0, background=self.app.colors['bg'])
+        scrollbar = ttk.Scrollbar(self, command=canvas.yview)
+        scrollbar.pack(side='right', fill='y')
+        canvas.pack(fill='both', expand=True)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        body = ttk.Frame(canvas, padding=14)
+        page = canvas.create_window(0, 0, window=body, anchor='nw')
+        canvas.bind('<Configure>', lambda event: canvas.itemconfigure(page, width=event.width))
+        body.bind('<Configure>', lambda _: canvas.configure(scrollregion=canvas.bbox(page)))
         self.targets = []
         self.entries = []
         labels = ('gm_dice_side_a', 'gm_dice_side_b') if contest else ('gm_dice_target',)
@@ -60,14 +69,13 @@ class DiceCheckDialog(tk.Toplevel):
             entry.pack(anchor='w', pady=(2, 8))
             self.targets.append(target)
             self.entries.append(entry)
+            entry.bind('<FocusIn>', lambda _: canvas.yview_moveto(0))
 
-        actions = ttk.Frame(body)
-        actions.pack(side='bottom', fill='x', pady=(8, 0))
         self.roll_button = ttk.Button(actions, text=t('gm_dice_roll'), command=self.run,
                                       style='Primary.TButton')
         self.roll_button.pack(side='left')
         ttk.Button(actions, text=t('ui_cancel'), command=self.destroy).pack(side='right')
-        self.output = wrap_label(ttk.Label(body, justify='left', wraplength=390))
+        self.output = wrap_label(ttk.Label(body, justify='left', width=1, wraplength=390))
         self.output.pack(fill='x', pady=(3, 0))
         self.error = wrap_label(ttk.Label(body, style='Error.TLabel', wraplength=390))
         self.error.pack(fill='x')
@@ -100,6 +108,10 @@ class DiceCheckDialog(tk.Toplevel):
         snapshot = (tuple(values), rolls)
         self.app.gm_dice_last_checks[self.contest] = snapshot
         self.present(*snapshot)
+        self.update_idletasks()
+        region = self.canvas.bbox('all')
+        if region and region[3] > self.canvas.winfo_height():
+            self.canvas.yview_moveto(max(0, self.output.winfo_y()-4) / region[3])
         return 'break' if event is not None else None
 
     def present(self, values, rolls):
@@ -110,10 +122,10 @@ class DiceCheckDialog(tk.Toplevel):
             lines = [t('gm_dice_side_a'), self._roll_line(values[0], first, dice_a, result.attacker_margin),
                      t('gm_dice_side_b'), self._roll_line(values[1], second, dice_b, result.defender_margin)]
             if result.winner == 'tie':
-                lines.append(t('gm_dice_contest_tie'))
+                lines.insert(0, t('gm_dice_contest_tie'))
             else:
                 winner = t('gm_dice_side_a' if result.winner == 'attacker' else 'gm_dice_side_b')
-                lines.append(t('gm_dice_contest_winner', winner=winner, margin=result.margin_of_victory))
+                lines.insert(0, t('gm_dice_contest_winner', winner=winner, margin=result.margin_of_victory))
         else:
             result = evaluate_success_roll(values[0], first)
             outcome = ('critical_success' if result['critical_success'] else

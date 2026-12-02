@@ -114,6 +114,8 @@ class OficinaNavigationTests(unittest.TestCase):
             for control in frame.winfo_children():
                 self.assertTrue(control.winfo_ismapped())
                 self.assertLessEqual(control.winfo_rootx() + control.winfo_width(), right)
+                if 'text' in control.keys() and 'Ctrl+K' in str(control.cget('text')):
+                    self.assertGreaterEqual(control.winfo_width(), control.winfo_reqwidth())
 
     def test_dashboard_shortcuts_open_existing_tools_and_refresh_personal_items(self):
         from tkinter import ttk

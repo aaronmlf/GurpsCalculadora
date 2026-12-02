@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 from calculators.collisions import CollisionsCalculator
 from calculators.injury import calculate_simple_injury
 from calculators.injury import RuleReference
+from utils.local_json import quarantine_json
 from calculators.ranged_combat import RangedAttackInput, RangedAttackResult, RangedCombatCalculator, WeaponRecord
 
 
@@ -317,9 +318,9 @@ class VehicleEngine:
         if isinstance(record, SpacecraftRecord) and delta_v > float(data.vehicle.delta_v_remaining_mps or 0):
             errors.append("insufficient_delta_v")
         return VehicleMovementResult(
-            valid=not errors, errors=errors, initial_speed=initial, final_speed=round(final, 3),
-            distance_yards=round(distance, 3), control_roll=control, fuel_used=round(fuel_used, 4),
-            delta_v_used_mps=round(delta_v, 4), travel_time_seconds=round(travel_time, 2),
+            valid=not errors, errors=errors, initial_speed=initial, final_speed=final,
+            distance_yards=distance, control_roll=control, fuel_used=fuel_used,
+            delta_v_used_mps=delta_v, travel_time_seconds=travel_time,
             breakdown=[{"key": "acceleration", "value": acceleration}, {"key": "terrain", "value": terrain}],
             references=[RuleReference("Basic Set", "466-470"), RuleReference("Spaceships", "37-39, 54-57")],
         )
@@ -362,17 +363,32 @@ class VehicleCatalog:
     def __init__(self, builtin_path: Path, user_path: Path, load_user: bool = True):
         self.builtin_path, self.user_path = Path(builtin_path), Path(user_path)
         self.builtin = self._read(self.builtin_path)
-        self.custom = self._read(self.user_path) if load_user and self.user_path.exists() else []
+        self.custom = []
+        self.load_warning = None
+        self._writes_blocked = False
+        if load_user:
+            try:
+                self.custom = self._read(self.user_path)
+            except FileNotFoundError:
+                pass  # A new profile legitimately has no custom vehicles.
+            except OSError:
+                self.load_warning = self.user_path
+                self._writes_blocked = True
+            except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
+                try:
+                    self.load_warning = quarantine_json(self.user_path)
+                except OSError:
+                    self.load_warning = self.user_path
+                    self._writes_blocked = True
 
     @staticmethod
     def _read(path: Path) -> List[VehicleRecord]:
-        try:
-            document = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise ValueError("invalid_catalog_json") from exc
-        if document.get("schema") != VEHICLE_CATALOG_SCHEMA or not isinstance(document.get("vehicles"), list):
+        from utils.editor_records import validate_vehicle
+        document = json.loads(path.read_text(encoding="utf-8"))
+        if (not isinstance(document, dict) or document.get("schema") != VEHICLE_CATALOG_SCHEMA
+                or not isinstance(document.get("vehicles"), list)):
             raise ValueError("invalid_catalog_schema")
-        records = [VehicleRecord.from_dict(item) for item in document["vehicles"]]
+        records = [validate_vehicle(VehicleRecord.from_dict(item)) for item in document["vehicles"]]
         if len({item.identifier for item in records}) != len(records):
             raise ValueError("duplicate_catalog_identifier")
         return records
@@ -392,8 +408,13 @@ class VehicleCatalog:
                       key=lambda item: (item.name.casefold(), item.identifier))
 
     def save_custom(self, record: VehicleRecord) -> None:
-        if not record.identifier.startswith("custom."):
+        from utils.editor_records import validate_vehicle
+        if self._writes_blocked:
+            raise PermissionError(str(self.user_path))
+        record = deepcopy(record)
+        if isinstance(record.identifier, str) and not record.identifier.startswith("custom."):
             record.identifier = "custom.vehicle." + "-".join(record.name.casefold().split())
+        record = validate_vehicle(record)
         existing = {item.identifier: item for item in self.custom}
         existing[record.identifier] = record
         updated = sorted(existing.values(), key=lambda item: item.identifier)

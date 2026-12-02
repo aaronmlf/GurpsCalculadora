@@ -119,6 +119,11 @@ class CollisionAndFallTests(unittest.TestCase):
 
 
 class CombatAndKnockbackTests(unittest.TestCase):
+    def test_low_hp_substitutes_without_zero_or_negative_divisor(self):
+        for hp in (1, 2, 3):
+            self.assertEqual(KnockbackCalculator().calculate_knockback(
+                'crushing', 8, None, target_hp=hp)['yards_back'], 8)
+
     def test_st_three_knockback_is_one_yard_per_damage(self):
         result = KnockbackCalculator().calculate_knockback(
             "crushing", 8, 3, target_hp=10

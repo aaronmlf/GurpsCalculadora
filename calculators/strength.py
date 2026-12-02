@@ -159,7 +159,7 @@ class StrengthEngine:
         "carry_heavy": 6.0,
         "carry_extra_heavy": 10.0,
         "push": 12.0,
-        "pull": 12.0,
+        "pull": 15.0,  # B353: maximum effective weight before terrain/aid.
     }
 
     def _validate_effort(self, data: StrengthCalculationInput) -> List[str]:
@@ -265,15 +265,15 @@ class StrengthEngine:
             penalty = -10 if seconds <= 0 else min(0, -5 + int(math.log2(seconds)))
             effort_target = data.profile.power_blow_level + penalty - (10 if data.effort.triple_strength else 0)
             fp_cost += 1
-            if data.effort.power_blow_roll is not None and 3 <= data.effort.power_blow_roll <= 18:
+            if effort_target >= 3 and data.effort.power_blow_roll is not None and 3 <= data.effort.power_blow_roll <= 18:
                 success_roll = evaluate_success_roll(effort_target, data.effort.power_blow_roll)
                 success_roll['roll'] = data.effort.power_blow_roll
-            if success_roll is None or success_roll['success']:
+            if effort_target >= 3 and (success_roll is None or success_roll['success']):
                 effective *= 3 if data.effort.triple_strength else 2
             breakdown.append({'key': 'power_blow', 'value': effective - base, 'source': 'Basic Set', 'page': '215'})
         if data.effort.trained_lift:
             effort_target = data.profile.lifting_skill_ht
-            if (effort_target is not None and data.effort.lifting_roll is not None
+            if (effort_target is not None and effort_target >= 3 and data.effort.lifting_roll is not None
                     and 3 <= data.effort.lifting_roll <= 18):
                 success_roll = evaluate_success_roll(effort_target, data.effort.lifting_roll)
                 success_roll['roll'] = data.effort.lifting_roll
@@ -288,6 +288,10 @@ class StrengthEngine:
                 {"key": "fatigue_penalty", "value": -missing_fp},
                 {"key": "effort_roll_target", "value": effort_target},
             ])
+        impossible_roll = effort_target is not None and effort_target < 3
+        if impossible_roll:
+            errors.append('effective_skill_too_low')
+            fp_cost = 0  # B345: no attempt; no random draw or payment.
         if data.effort.extra_effort_percent and data.effort.will_roll is not None and not errors:
             success_roll = evaluate_success_roll(effort_target, data.effort.will_roll)
             success_roll["target"] = effort_target
@@ -295,7 +299,7 @@ class StrengthEngine:
                 errors.append("effort_roll_failed")
             if success_roll["critical_success"]:
                 fp_cost = 0
-        effort_succeeded = success_roll is None or success_roll["success"]
+        effort_succeeded = not errors or (success_roll is not None and success_roll["success"])
         if data.task == "throwing" and data.effort.extra_effort_percent and effort_succeeded:
             effective = math.floor(base * (1 + data.effort.extra_effort_percent / 100))
         # Throwing effort changes throwing ST, not throwable load (B357).
@@ -334,6 +338,11 @@ class StrengthEngine:
                 interval_rolls: Optional[List[int]] = None) -> StrengthCalculationResult:
         if data.effort.extra_effort_percent and data.effort.continuous and data.duration_seconds > 60:
             return self.resolve_intervals(data, interval_rolls)
+        if data.effort.power_blow or data.effort.trained_lift or data.effort.extra_effort_percent:
+            preview = self.calculate(replace(data, effort=replace(data.effort, will_roll=None,
+                                         lifting_roll=None, power_blow_roll=None)))
+            if any(error != 'load_exceeds_capacity' for error in preview.errors):
+                return preview
         if data.effort.power_blow:
             value = data.effort.power_blow_roll if data.effort.power_blow_roll is not None else roll_3d6()[0]
             return self.calculate(replace(data, effort=replace(data.effort, power_blow_roll=value)))

@@ -326,7 +326,7 @@ class CombatPrepWindow(tk.Toplevel):
         """Import validated sheets to the library; never change the active roster."""
         from utils.gcs_import import GCSImportResult, read_gcs_files
 
-        report, records = [], {}
+        report, records, groups = [], {}, {}
         for item in read_gcs_files(paths):
             if item.character is not None:
                 try:
@@ -334,8 +334,33 @@ class CombatPrepWindow(tk.Toplevel):
                 except (TypeError, ValueError) as exc:
                     item = GCSImportResult(item.path, error='gcs_invalid_stat', detail=t(str(exc)))
                 else:
-                    records[item.character.source_id] = state
+                    groups.setdefault(state.source_id, []).append((len(report), state))
             report.append(item)
+        def fingerprint(state):
+            # File names are provenance, not character attributes.
+            document = state.to_dict()
+            document.pop('source_name', None)
+            return document
+        def skip(index, reason):
+            report[index] = GCSImportResult(report[index].path, error=reason)
+        for source_id, candidates in groups.items():
+            index, first = candidates[0]
+            data = fingerprint(first)
+            if any(fingerprint(other) != data for _, other in candidates[1:]):
+                # Never choose a version based on the order from the file picker.
+                for idx, _ in candidates:
+                    skip(idx, 'encounter_import_conflict')
+                continue
+            for idx, _ in candidates[1:]:
+                skip(idx, 'encounter_import_duplicate')
+            previous = self.library.imported.get(source_id)
+            if previous is not None and fingerprint(previous) != data:
+                if not messagebox.askyesno(t('encounter_import_report'),
+                        t('encounter_import_replace', old=previous.name, new=first.name),
+                        parent=self, default='no'):
+                    skip(index, 'encounter_import_kept')
+                    continue
+            records[source_id] = first
         failures = [item for item in report if item.error]
         if records:
             self.library.save_imported_batch(records)

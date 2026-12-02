@@ -30,6 +30,8 @@ def validate_vehicle(record):
         raise ValueError('invalid_editor_vehicle')
     if not isinstance(record.name, str) or not record.name.strip():
         raise ValueError('invalid_editor_name')
+    if any(not isinstance(value, str) for value in (record.source, record.page, record.tech_level)):
+        raise ValueError('invalid_editor_vehicle')
     for field, kind in VEHICLE_FIELDS.items():
         value = number(getattr(record, field), kind)
         minimum = 1 if field in ('st_hp', 'ht') else 0
@@ -44,12 +46,16 @@ def validate_vehicle(record):
             raise ValueError('invalid_editor_vehicle')
     if not isinstance(record.systems, list) or not all(isinstance(item, dict) for item in record.systems) or not isinstance(record.original, dict):
         raise ValueError('invalid_editor_vehicle')
-    if number(record.load_tons, float) < 0:
+    record.load_tons = number(record.load_tons, float)
+    if record.load_tons < 0:
         raise ValueError('invalid_editor_number')
     if hasattr(record, 'acceleration_g'):
-        for field in ('acceleration_g', 'delta_v_mps', 'power_points', 'scale'):
-            if number(getattr(record, field), float) < 0:
+        for field, kind in (('acceleration_g', float), ('delta_v_mps', float),
+                            ('power_points', int), ('scale', int)):
+            value = number(getattr(record, field), kind)
+            if value < 0:
                 raise ValueError('invalid_editor_number')
+            setattr(record, field, value)
         if not isinstance(record.sections, dict):
             raise ValueError('invalid_editor_vehicle')
     return record

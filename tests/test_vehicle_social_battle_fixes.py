@@ -64,6 +64,28 @@ class VehicleDefinitionTests(unittest.TestCase):
 
 
 @requires_tk
+class VehicleCatalogStartupTests(unittest.TestCase):
+    def test_truncated_user_catalog_does_not_block_startup(self):
+        from main import GURPSCalculator
+
+        root_dir = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, {'GURPS_CALCULADORA_DATA_DIR': str(root_dir)}))
+        (root_dir / 'vehicles.json').write_bytes(b'{"schema":')
+        app = GURPSCalculator()
+        self.addCleanup(app.root.destroy)
+        app.choose_tool(12)
+        app.root.update()
+        backup = app.vehicle_catalog.load_warning
+        self.assertEqual(backup.read_bytes(), b'{"schema":')
+        tab = app.root.nametowidget(app.notebook.select())
+        self.assertTrue(any(isinstance(w, ttk.Label) and str(backup) in w.cget('text')
+                            and w.winfo_viewable() for w in descendants(tab)))
+        self.assertTrue(app._vehicle_map)
+        app._run_vehicle()
+        self.assertIsNotNone(app._pending_vehicle_movement)
+
+
+@requires_tk
 class VehicleSocialBattleGuiTests(unittest.TestCase):
     def setUp(self):
         from main import GURPSCalculator
@@ -86,6 +108,38 @@ class VehicleSocialBattleGuiTests(unittest.TestCase):
         return next(widget for widget in descendants(tab) if isinstance(widget, ttk.Button)
                     and widget.cget('text') == t(key)
                     and (fields is None or getattr(widget, 'validation_fields', None) == fields))
+
+    def test_empty_campaign_undo_reports_no_change(self):
+        app = self.app
+        for language in ('pt_BR', 'en_US'):
+            app._change_language(language)
+            app.choose_tool(14)
+            snapshot = app.campaign_session.to_dict()
+            with patch('main.messagebox.askyesno', return_value=True):
+                self._button(14, 'ui_campaign_undo').invoke()
+            self.assertEqual(app.campaign_session.to_dict(), snapshot)
+            self.assertIn(t('mass_nothing_to_undo'), app.mass_result_text.get('1.0', 'end'))
+
+    def test_narrow_actions_and_movement_labels_remain_legible(self):
+        app = self.app
+        app.root.tk.call('tk', 'scaling', 120 / 72)
+        app.ui_preferences['font_size'] = 18
+        app.root.geometry('800x600')
+        for lang in ('pt_BR', 'en_US'):
+            app._change_language(lang)
+            for tab, keys in ((12, ('ui_vehicle_editor', 'ui_vehicle_apply', 'ui_vehicle_undo')),
+                              (13, ('ui_edit_campaign',)), (14, ('mass_edit_classes', 'ui_campaign_undo'))):
+                app.choose_tool(tab)
+                app.root.update()
+                for key in keys:
+                    with self.subTest(lang=lang, key=key):
+                        button = self._button(tab, key)
+                        self.assertTrue(button.winfo_ismapped())
+                        self.assertLessEqual(button.winfo_reqwidth(), button.winfo_width() + 1)
+                if tab == 12:
+                    for label in app.vehicle_movement_labels:
+                        self.assertGreaterEqual(label.winfo_width(), int(label.cget('wraplength')))
+                        self.assertLessEqual(label.winfo_reqheight(), label.winfo_height() + 1)
 
     def test_social_actions_validate_and_use_only_their_own_inputs(self):
         app = self.app

@@ -5,12 +5,53 @@ from unittest.mock import patch
 import unittest
 
 from calculators.powers import AdvantageRecord, ModifierRecord, PowerRecord, AbilityBuildInput, AbilityEngine
-from calculators.vehicles import VehicleRecord, VehicleCatalog
+from calculators.vehicles import (VehicleRecord, VehicleCatalog, SpacecraftRecord, VehicleEngine,
+                                 VehicleMovementInput, VehicleState)
 from utils.editor_records import (vehicle_document, load_vehicle_document, ability_document,
                                   load_ability_document, write_document, read_document, number)
 
 
 class EditorRecordTests(unittest.TestCase):
+    def test_custom_spacecraft_accepts_and_normalizes_numeric_text(self):
+        document = vehicle_document(SpacecraftRecord('custom.ship', 'Ship', 'Custom', '-'))
+        document['vehicle'].update(acceleration_g='1.0', delta_v_mps='2,5', power_points='3', scale='0', load_tons='1')
+        record = load_vehicle_document(document)
+        self.assertEqual((record.acceleration_g, record.delta_v_mps, record.power_points, record.scale, record.load_tons),
+                         (1.0, 2.5, 3, 0, 1.0))
+        self.assertIs(type(record.power_points), int)
+        result = VehicleEngine().calculate_movement(VehicleMovementInput(VehicleState(record), environment='space'))
+        self.assertTrue(result.valid, result.errors)
+        document['vehicle']['power_points'] = '0.5'
+        with self.assertRaises(ValueError):
+            load_vehicle_document(document)
+
+    def test_invalid_catalog_is_quarantined_and_unmovable_files_are_never_overwritten(self):
+        builtin = Path(__file__).resolve().parents[1] / 'data' / 'vehicles.json'
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'vehicles.json'
+            path.write_bytes(b'{"truncated"')
+            catalog = VehicleCatalog(builtin, path)
+            self.assertTrue(catalog.builtin)
+            self.assertFalse(catalog.custom)
+            self.assertEqual(catalog.load_warning.read_bytes(), b'{"truncated"')
+            self.assertNotEqual(catalog.load_warning, path)
+            catalog.save_custom(VehicleRecord('custom.ok', 'OK', 'Custom', '-'))
+            self.assertEqual(VehicleCatalog(builtin, path).custom[0].identifier, 'custom.ok')
+            self.assertEqual(catalog.load_warning.read_bytes(), b'{"truncated"')
+
+            path.write_bytes(b'not json')
+            with patch('calculators.vehicles.quarantine_json', side_effect=PermissionError):
+                blocked = VehicleCatalog(builtin, path)
+            self.assertEqual(blocked.load_warning, path)
+            with self.assertRaises(PermissionError):
+                blocked.save_custom(VehicleRecord('custom.ok', 'OK', 'Custom', '-'))
+            self.assertEqual(path.read_bytes(), b'not json')
+            with patch.object(VehicleCatalog, '_read', side_effect=[catalog.builtin, PermissionError(path)]):
+                unreadable = VehicleCatalog(builtin, path)
+            self.assertEqual(unreadable.load_warning, path)
+            with self.assertRaises(PermissionError):
+                unreadable.save_custom(VehicleRecord('custom.ok', 'OK', 'Custom', '-'))
+
     def test_vehicle_roundtrip_and_invalid_numbers(self):
         record = VehicleRecord('custom.vehicle.test', 'Test', 'Custom', '-', move_top_speed=12.5)
         self.assertEqual(load_vehicle_document(vehicle_document(record)), record)

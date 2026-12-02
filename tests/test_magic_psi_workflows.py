@@ -18,6 +18,39 @@ class CatalogWorkflowTests(unittest.TestCase):
     def record(self, kind, identifier):
         return next(item for item in self.catalog.records(kind) if item.identifier == identifier)
 
+    def test_command_resisted_even_though_blocking(self):
+        spell = self.record('spells', 'spell.command')
+        engine = SpellcastingEngine()
+        self.assertTrue(spell.requires_resistance)
+        data = CastingInput(spell, resistance=ResistanceCheck(target=12))
+        with patch('calculators.magic.roll_3d6', side_effect=[(10, []), (9, [])]) as rolls:
+            result = engine.resolve(data)
+        self.assertTrue(result.valid, result.errors)
+        self.assertEqual(rolls.call_count, 2)
+        self.assertTrue(result.resistance.resisted)
+        self.assertEqual(result.resistance.attribute, 'will')
+        self.assertEqual(result.casting_time_seconds, 0)
+        self.assertIsNone(engine.resolve(replace(data, resistance=None, target_waives_resistance=True),
+                                         cast_roll=10).resistance)
+
+    def test_standard_and_clerical_rituals_distinct_skill_and_minimum_roll_thresholds(self):
+        spell = self.record('spells', 'spell.light')
+        engine = SpellcastingEngine()
+        for system in ('standard', 'clerical'):
+            data = CastingInput(spell, system=system, skill=9)
+            self.assertEqual(engine.calculate(data).casting_time_seconds, 2)
+            self.assertEqual(engine.calculate(replace(data, skill=10)).casting_time_seconds, 1)
+            r = engine.calculate(replace(data, skill=15))
+            self.assertEqual((r.energy_cost, r.maintenance_cost), (0, 0))
+            out_of_reach = replace(data, skill=12, distance_yards=10)
+            with patch('calculators.magic.roll_3d6', side_effect=AssertionError('impossible roll')):
+                invalid = engine.resolve(out_of_reach)
+            self.assertFalse(invalid.valid)
+            self.assertIsNone(invalid.roll)
+            self.assertFalse(invalid.resource_delta)
+            self.assertEqual(invalid.state_delta.fp_change, 0)
+            self.assertTrue(engine.resolve(replace(out_of_reach, distance_yards=9), cast_roll=3).valid)
+
     def test_status_distinguishes_working_parameters_from_reference(self):
         self.assertEqual(catalog_status(self.record('spells', 'spell.light')), 'calculable')
         self.assertEqual(catalog_status(self.record('spells', 'spell.fireball')), 'requires_parameters')

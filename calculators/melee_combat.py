@@ -18,6 +18,7 @@ from calculators.injury import (
     RuleReference,
     StateDelta,
     hit_location_penalty,
+    resolve_consciousness,
 )
 from utils.dice_roller import evaluate_success_roll, get_damage_dice, roll_3d6, roll_dice
 from calculators.strength import DamageBonusInput, EffortOption, StrengthEngine, StrengthProfile
@@ -190,6 +191,8 @@ class MeleeAttackInput:
     knockdown_rolls: List[int] = field(default_factory=list)
     consciousness_rolls: List[int] = field(default_factory=list)
     death_rolls: List[List[int]] = field(default_factory=list)
+    turn_roll: Optional[int] = None
+    defense_consciousness_roll: Optional[int] = None
 
 
 @dataclass
@@ -232,6 +235,8 @@ class GrappleActionInput:
     actor_contest_roll: Optional[int] = None
     target_contest_roll: Optional[int] = None
     damage_roll: Optional[int] = None
+    turn_roll: Optional[int] = None
+    defense_consciousness_roll: Optional[int] = None
 
 
 @dataclass
@@ -313,10 +318,11 @@ def _merge_delta(target: StateDelta, addition: StateDelta) -> None:
     target.shock = max(target.shock, addition.shock)
     if addition.posture is not None:
         target.posture = addition.posture
-    for attr in ("set_stunned", "set_unconscious", "set_dead"):
+    for attr in ("set_stunned", "set_unconscious", "set_dead", "turn_roll"):
         value = getattr(addition, attr)
         if value is not None:
             setattr(target, attr, value)
+    target.do_nothing |= addition.do_nothing
     for attr in (
         "add_conditions", "remove_conditions", "crippled_locations",
         "destroyed_locations", "pending_checks", "notes",
@@ -335,6 +341,12 @@ def _preview_apply(state: CombatantState, delta: StateDelta) -> None:
     state.current_hp += delta.hp_change
     state.current_fp += delta.fp_change
     state.shock = max(state.shock, delta.shock)
+    for attr in ("unconscious", "dead", "stunned"):
+        value = getattr(delta, "set_" + attr)
+        if value is not None:
+            setattr(state, attr, value)
+    state.conditions = [key for key in state.conditions if key not in delta.remove_conditions]
+    state.conditions.extend(key for key in delta.add_conditions if key not in state.conditions)
     state.wounds.extend(deepcopy(delta.wounds))
     for item in delta.crippled_locations:
         if item not in state.crippled_locations:
@@ -361,6 +373,8 @@ class MeleeCombatCalculator:
 
     def _validate(self, data: MeleeAttackInput) -> List[str]:
         errors: List[str] = []
+        if data.attacker.incapacitated:
+            errors.append("actor_incapacitated")
         if data.profile not in self.PROFILES:
             errors.append("invalid_profile")
         if data.skill < 0 or data.attacker.st < 1:
@@ -479,7 +493,7 @@ class MeleeCombatCalculator:
         defense_score: Optional[int]
         defense_restrictions: List[str] = []
         if (
-            not data.target_aware or data.target.unconscious
+            not data.target_aware or data.target.incapacitated
             or "all_out_attack_no_defense" in data.target.conditions
         ):
             defense_score = None
@@ -656,6 +670,14 @@ class MeleeCombatCalculator:
         result = self.calculate(data)
         if not result.valid:
             return result
+        result.attacker_delta.do_nothing = data.maneuver == "do_nothing"
+        if not result.attacker_delta.do_nothing:
+            check = resolve_consciousness(data.attacker, result.attacker_delta, data.turn_roll)
+            if check:
+                result.pending_effects.append(check)
+                if not check["success"]:
+                    result.pending_effects = [check]
+                    return result
         if data.maneuver == "feint":
             target_skill = data.feint_target_skill
             if target_skill is None:
@@ -730,7 +752,17 @@ class MeleeCombatCalculator:
                 result.attacks.append(attack_record)
                 continue
             defended = False
-            if (resolve_defense and result.defense_score is not None and not attack_outcome["critical_success"]):
+            can_defend = (resolve_defense and result.defense_score is not None
+                          and not preview_target.incapacitated and not attack_outcome["critical_success"])
+            if can_defend and "resting_without_defense" in preview_target.conditions:
+                gate = StateDelta(remove_conditions=["resting_without_defense"])
+                check = resolve_consciousness(preview_target, gate, data.defense_consciousness_roll)
+                _merge_delta(aggregate, gate)
+                _preview_apply(preview_target, gate)
+                if check:
+                    result.pending_effects.append(dict(check, kind="defense_consciousness"))
+                    can_defend = check["success"]
+            if can_defend:
                 defense_target = result.defense_score + (
                     data.feint_defense_penalty if index > 0 else 0
                 )
@@ -807,6 +839,8 @@ class GrapplingEngine:
 
     def resolve(self, data: GrappleActionInput) -> GrappleActionResult:
         errors: List[str] = []
+        if data.actor.incapacitated:
+            errors.append("actor_incapacitated")
         if data.action not in self.ACTIONS:
             errors.append("invalid_grapple_action")
         if data.profile not in ("basic", "realistic", "cinematic"):
@@ -830,13 +864,25 @@ class GrapplingEngine:
         )
         if errors:
             return result
+        check = resolve_consciousness(data.actor, result.actor_delta, data.turn_roll)
+        if check:
+            result.pending_effects.append(check)
+            if not check["success"]:
+                return result
 
         key = data.actor.identifier
         if data.action in {"grapple", "shove"}:
             result.attack = self._roll(data.skill, data.attack_roll)
             if not result.attack["success"]:
                 return result
-            if data.target.aware and not result.attack["critical_success"]:
+            can_defend = data.target.aware and not data.target.incapacitated and not result.attack["critical_success"]
+            if can_defend and "resting_without_defense" in data.target.conditions:
+                result.target_delta.remove_conditions.append("resting_without_defense")
+                check = resolve_consciousness(data.target, result.target_delta, data.defense_consciousness_roll)
+                if check:
+                    result.pending_effects.append(dict(check, kind="defense_consciousness"))
+                    can_defend = check["success"]
+            if can_defend:
                 defense_target = data.defense_score
                 if defense_target is None:
                     defense_target = {

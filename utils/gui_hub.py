@@ -1,7 +1,7 @@
 """Home, appearance and session access for the existing offline application."""
 import tkinter as tk
 from tkinter import ttk, messagebox, font, colorchooser
-from utils.i18n import t
+from utils.i18n import condition_text, t
 from utils.ui_preferences import BATTLE_MAP_TOOL, QUICK_TABLES_TOOL, save_ui_preferences
 from utils.ui_theme import THEME_FIELDS, clean_theme_colors, make_palette
 from calculators.combat_session import CombatSession
@@ -42,13 +42,20 @@ def confirm_session(app, kind, target_delta, actor_delta=None):
                 lines.append(f'{label}: {left} → {right}')
         for field in ('conditions', 'crippled_locations', 'destroyed_locations'):
             if getattr(before, field) != getattr(after, field):
-                lines.append(t('ui_state_' + field) + ': ' + (', '.join(getattr(after, field)) or '—'))
+                values = getattr(after, field)
+                lines.append(t('ui_state_' + field) + ': ' + (', '.join(
+                    map(condition_text, values) if field == 'conditions' else values) or '—'))
         for field in ('wounds', 'pending_checks', 'grapples'):
             if getattr(before, field) != getattr(after, field):
                 lines.append(t('ui_state_' + field) + f': {len(getattr(before, field))} → {len(getattr(after, field))}')
         if before.armor != after.armor:
             lines.append(t('ui_armor_changed'))
-    return messagebox.askyesno(t('session_title'), '\n'.join(lines))
+    if not messagebox.askyesno(t('session_title'), '\n'.join(lines)):
+        return False
+    if context != (app.session_actor_key, app.session_target_key, app.combat_session.to_dict()):
+        messagebox.showwarning(t('session_title'), t('ui_session_stale'))
+        return False
+    return True
 
 
 def save_ui(app):
@@ -223,8 +230,10 @@ def install_hub(app):
     ttk.Button(primary, text='☰', style='Oficina.Compact.TButton',
                command=lambda: toggle_sidebar()).pack(side='left', padx=(0, 8))
     ttk.Label(primary, text=t('app_title'), style='Oficina.Brand.TLabel').pack(side='left', padx=(0, 10))
-    ttk.Button(primary, text=f"{t('ui_tool_search')} · Ctrl+K", style='Oficina.Compact.TButton',
-               command=open_tool_chooser).pack(side='left')
+    full_caption = f"{t('ui_tool_search')} · Ctrl+K"
+    search_button = ttk.Button(primary, text=full_caption, style='Oficina.Compact.TButton',
+                               command=open_tool_chooser)
+    search_button.pack(side='left')
 
     controls = ttk.Frame(topbar, style='Oficina.Topbar.TFrame')
     controls.grid(row=0, column=1, sticky='e')
@@ -247,7 +256,13 @@ def install_hub(app):
                command=lambda: settings(app)).pack(side='left')
 
     def fit_header(event):
-        wide = event.width >= primary.winfo_reqwidth() + controls.winfo_reqwidth() + 24
+        # Derive the full caption requirement even when its compact form is active.
+        measure = font.nametofont('TkDefaultFont', root=primary).measure
+        full_width = primary.winfo_reqwidth() + measure(full_caption) - measure(search_button.cget('text'))
+        caption = (full_caption if event.width >= full_width + 24 else f"{t('ui_search')} · Ctrl+K")
+        if search_button.cget('text') != caption:
+            search_button.configure(text=caption)
+        wide = event.width >= full_width + controls.winfo_reqwidth() + 24
         row = 0 if wide else 1
         if controls.grid_info()['row'] != row:
             controls.grid_configure(row=row, column=1 if wide else 0,

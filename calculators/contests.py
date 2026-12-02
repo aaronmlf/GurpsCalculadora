@@ -25,8 +25,14 @@ def quick_contest(attacker: int, defender: int, attack_roll: int, defense_roll: 
     if rule_of_16:
         attacker = min(attacker, max(16, defender))
     attack = evaluate_success_roll(attacker, attack_roll)
-    evaluate_success_roll(defender, defense_roll)  # Validate explicit 3d rolls.
-    am, dm = attacker - attack_roll, defender - defense_roll
+    defense = evaluate_success_roll(defender, defense_roll)
+    # A natural 17/18 cannot turn into a positive margin at high skill.
+    # For automatic outcomes beyond the numerical target, record a success
+    # by zero or a failure by one, preserving the ordering of outcomes.
+    def signed_margin(check, raw):
+        return max(0, raw) if check["success"] else min(-1, raw)
+    am = signed_margin(attack, attacker - attack_roll)
+    dm = signed_margin(defense, defender - defense_roll)
     difference = am - dm
     winner = "attacker" if difference > 0 else "defender" if difference < 0 else "tie"
     if resistance and (not attack["success"] or difference <= 0):

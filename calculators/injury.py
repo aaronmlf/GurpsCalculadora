@@ -226,6 +226,19 @@ class CombatantState:
     source_id: str = ""
     source_format: str = ""
     source_version: str = ""
+    mortal_seconds: int = 0
+
+    @property
+    def incapacitated(self) -> bool:
+        return self.dead or self.unconscious or bool(
+            {"mortal_wound", "incapacitated"} & set(self.conditions)
+        )
+
+    def consciousness_target(self) -> Optional[int]:
+        """B419: HT -1 per full multiple of negative HP, on an active turn."""
+        if self.current_hp > 0 or self.incapacitated:
+            return None
+        return self.ht - ((-self.current_hp) // self.max_hp)
     source_name: str = ""
 
     @classmethod
@@ -263,6 +276,10 @@ class StateDelta:
     grapple_updates: Dict[str, Optional[Dict[str, Any]]] = field(default_factory=dict)
     notes: List[str] = field(default_factory=list)
     resource_changes: Dict[str, int] = field(default_factory=dict)
+    # A resolved active turn carries its die into the session confirmation.
+    # Preview, Apply, and save/reload must not roll the same check twice.
+    turn_roll: Optional[int] = None
+    do_nothing: bool = False
 
     @classmethod
     def from_dict(cls, value: Mapping[str, Any]) -> "StateDelta":
@@ -275,6 +292,21 @@ class StateDelta:
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
+
+
+def resolve_consciousness(state: CombatantState, delta: StateDelta, roll: Optional[int] = None):
+    """Preview B419; store the die so confirmation can replay without rerolling."""
+    target = state.consciousness_target()
+    if target is None:
+        return None
+    chosen, dice = (roll, None) if roll is not None else roll_3d6()
+    outcome = evaluate_success_roll(target, chosen)
+    delta.turn_roll = chosen
+    if not outcome["success"]:
+        delta.set_unconscious = True
+        delta.add_conditions.append("unconscious")
+    return {"kind": "turn_consciousness", "target": target, "roll": chosen,
+            "dice": dice, "source": "Basic Set", "page": "419", **outcome}
 
 
 @dataclass
@@ -533,9 +565,9 @@ class InjuryEngine:
             if packet.chinks or packet.armor_gap:
                 total_dr = total_dr // 2
                 result.notes.append("halved_dr_for_chinks_or_gap")
-            effective_dr = math.ceil(total_dr / packet.armor_divisor)
+            effective_dr = math.floor(total_dr / packet.armor_divisor)
             result.rounding.append({
-                "stage": "armor_divisor", "operation": "ceil",
+                "stage": "armor_divisor", "operation": "floor",
                 "input": total_dr / packet.armor_divisor, "output": effective_dr,
             })
         result.total_dr = total_dr
@@ -651,10 +683,10 @@ class InjuryEngine:
             result.checks.append(pending)
             delta.pending_checks.append(dict(pending))
 
-        if result.target_hp_after <= 0 and data.target.current_hp > 0:
-            pending = {"kind": "consciousness", "target": data.target.ht, "source": "Basic Set", "page": "419"}
-            result.checks.append(pending)
-            delta.pending_checks.append(dict(pending))
+        if result.target_hp_after <= 0 and result.injury and not data.target.incapacitated:
+            # This is not another immediate injury roll. Session actions test
+            # against the HP actually remaining at the start of that turn.
+            result.notes.append("consciousness_on_active_turn")
 
         for multiple in _crossed_negative_hp_multiples(
             data.target.current_hp, result.target_hp_after, data.target.max_hp
@@ -746,12 +778,11 @@ class InjuryEngine:
         resolved: List[Dict[str, Any]] = []
         death_index = 0
         pending_after: List[Dict[str, Any]] = []
+        mortally_wounded = "mortal_wound" in data.target.conditions
         for check in result.checks:
             kind = check["kind"]
             if kind == "knockdown_and_stunning":
                 supplied = knockdown_roll if knockdown_roll is not None else data.knockdown_roll
-            elif kind == "consciousness":
-                supplied = consciousness_roll if consciousness_roll is not None else data.consciousness_roll
             elif kind == "death":
                 supplied = supplied_death[death_index] if death_index < len(supplied_death) else None
                 death_index += 1
@@ -769,12 +800,21 @@ class InjuryEngine:
                 else:
                     result.state_delta.set_stunned = True
                     result.state_delta.add_conditions.append("stunned")
-            elif kind == "consciousness" and not outcome["success"]:
-                result.state_delta.set_unconscious = True
-                result.state_delta.add_conditions.append("unconscious")
             elif kind == "death" and not outcome["success"]:
-                result.state_delta.set_dead = True
-                result.state_delta.add_conditions.append("dead")
+                delta = result.state_delta
+                if (not mortally_wounded and not delta.set_dead and not data.target.dead
+                        and outcome["margin"] in (1, 2)):
+                    mortally_wounded = True
+                    delta.add_conditions.append("mortal_wound")
+                    result.references.append(RuleReference("Basic Set", "423"))
+                else:
+                    delta.set_dead = True
+                    if "dead" not in delta.add_conditions:
+                        delta.add_conditions.append("dead")
+        if result.state_delta.set_dead:
+            result.state_delta.add_conditions = [s for s in result.state_delta.add_conditions if s != "mortal_wound"]
+            if "mortal_wound" in data.target.conditions:
+                result.state_delta.remove_conditions.append("mortal_wound")
         result.checks = resolved + pending_after
         result.state_delta.pending_checks = pending_after
         return result

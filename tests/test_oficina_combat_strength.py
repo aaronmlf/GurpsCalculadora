@@ -65,6 +65,44 @@ class CombatStrengthGeometryTests(unittest.TestCase):
                     for key in actions:
                         self.assert_accessible(layout, self.button(layout.inputs, key))
 
+    def test_strength_strike_cost_validity_and_optional_collision_hp(self):
+        app = self.app
+        for lang in ('pt_BR', 'en_US'):
+            app._change_language(lang)
+            app.choose_tool(9)
+            pane = app.strength_result_text.oficina_layout.inputs
+            calc = self.button(pane, 'common_calculate')
+            app.strength_task.set('striking')
+            app.strength_mighty.set(True)
+            for fp, allowed in (('10', True), ('0', False)):
+                app.strength_fp.set(fp)
+                calc.invoke()
+                app.root.update()
+                text = app.strength_result_text.get('1.0', 'end-1c')
+                self.assertIn(t('strength_fp_cost', value=1), text)
+                self.assertIn(t('strength_valid', value=t('common_yes' if allowed else 'common_no')), text)
+                self.assertIn(t('strength_fp_cost', value=1) if allowed else t('engine_error_insufficient_fp'),
+                              app.strength_result_text.summary_label.cget('text'))
+            app.strength_task.set('collision')
+            app.strength_st.set('20')
+            hp = next(w for w in descendants(pane) if isinstance(w, ttk.Entry) and
+                      str(w.cget('textvariable')) == str(app.strength_hp))
+            for override, expected in (('',20), ('24',24)):
+                app.strength_hp.set(override)
+                calc.invoke()
+                app.root.update()
+                self.assertTrue(hp.winfo_ismapped())
+                text = app.strength_result_text.get('1.0', 'end-1c')
+                self.assertIn(t('strength_collision_result', value=expected), text)
+                self.assertNotIn('Swing', text)
+            app.strength_hp.set('unusable')
+            app.strength_task.set('pull')
+            app.strength_st.set('10')
+            calc.invoke()
+            app.root.update()
+            self.assertFalse(hp.winfo_ismapped())
+            self.assertIn(t('strength_valid', value=t('common_yes')), app.strength_result_text.get('1.0', 'end-1c'))
+
     def test_strength_labels_keep_width_after_resize_and_attack_summary_shows_damage(self):
         app = self.app
         for language, size in (('pt_BR', 10), ('en_US', 18), ('pt_BR', 18)):

@@ -1,10 +1,24 @@
 import unittest
 from copy import deepcopy
 from dataclasses import replace
+from unittest.mock import patch
 from calculators.strength import StrengthEngine, StrengthCalculationInput, StrengthProfile, EffortOption, DamageBonusInput
 
 
 class StrengthSkillTests(unittest.TestCase):
+    def test_pull_vs_push_and_impossible_effort_spends_nothing(self):
+        engine = StrengthEngine()
+        self.assertEqual(engine.calculate(StrengthCalculationInput(task='pull')).capacity_lb, 300)
+        self.assertEqual(engine.calculate(StrengthCalculationInput(task='push')).capacity_lb, 240)
+        data = StrengthCalculationInput(effort=EffortOption(extra_effort_percent=40))
+        with patch('calculators.strength.roll_3d6', side_effect=AssertionError('impossible roll')):
+            for result in (engine.resolve(data), engine.resolve(data, will_roll=3), engine.calculate(data)):
+                self.assertFalse(result.valid)
+                self.assertEqual(result.required_roll_target, 2)
+                self.assertIsNone(result.success_roll)
+                self.assertEqual((result.fp_cost, result.state_delta.fp_change, result.basic_lift_lb), (0, 0, 20))
+        self.assertTrue(engine.resolve(replace(data, effort=EffortOption(extra_effort_percent=35)), will_roll=3).valid)
+
     def test_continuous_effort_updates_fatigue_each_minute(self):
         data = StrengthCalculationInput(StrengthProfile(will=15), task='two_handed_lift', duration_seconds=121,
                                         effort=EffortOption(extra_effort_percent=10, continuous=True))

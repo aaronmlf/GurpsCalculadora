@@ -62,7 +62,7 @@ from calculators.melee_combat import (
     MeleeDamageMode,
     MeleeWeaponRecord,
 )
-from utils.i18n import get_i18n, t
+from utils.i18n import condition_text, get_i18n, t
 from utils.gui_workspace import install_workspace
 from utils.gui_form_state import capture_results, install_form_states, parse_number
 from utils.ranged_layout import (Disclosure, FieldError, FieldGrid, RangedWorkbench,
@@ -210,6 +210,7 @@ class GURPSCalculator:
         self.kb_damage_type = tk.StringVar(value="crushing")
         self.kb_basic_damage = tk.IntVar(value=10)
         self.kb_target_st = tk.IntVar(value=10)
+        self.kb_use_hp = tk.BooleanVar(value=False)
         self.kb_target_hp = tk.IntVar(value=10)
         self.kb_target_dr = tk.IntVar(value=0)
         self.kb_perfect_balance = tk.BooleanVar(value=False)
@@ -425,6 +426,8 @@ class GURPSCalculator:
 
         # Extended systems (v1.3-v1.6)
         self.strength_st = tk.StringVar(value="10")
+        self.strength_hp = tk.StringVar(value="")
+        self.strength_hp._numeric_spec = {'integer': True, 'optional': True}
         self.strength_lifting = tk.StringVar(value="0")
         self.strength_striking = tk.StringVar(value="0")
         self.strength_super = tk.StringVar(value="0")
@@ -781,6 +784,7 @@ class GURPSCalculator:
                   ("knockback_target_st", self.kb_target_st, 1, 10000),
                   ("knockback_target_hp", self.kb_target_hp, 1, 10000),
                   ("knockback_dr", self.kb_target_dr, 0, 10000), columns=2)
+        form.check(target, "knockback_use_hp", self.kb_use_hp)
         form.calculate("knockback_calculate", self._calculate_knockback)
 
         balance = form.panel("impact_resistance")
@@ -1605,6 +1609,7 @@ class GURPSCalculator:
         box.insert(tk.END, "\n".join(rendered))
 
     def _create_strength_tab(self):
+        from utils.gui_workspace import trace_while_alive
         content, form = self._extended_form("tab_strength", "strength_title")
         self._form_entry(form, 0, t("strength_st"), self.strength_st)
         self._form_entry(form, 1, t("strength_lifting_st"), self.strength_lifting)
@@ -1617,12 +1622,21 @@ class GURPSCalculator:
         ttk.Combobox(form, textvariable=self.strength_task,
                      values=tuple(StrengthEngine.TASK_MULTIPLIERS) + ("striking", "throwing", "knockback_resistance", "grappling", "choke", "collision"),
                      state="readonly").grid(row=5, column=1, sticky=tk.EW, padx=4)
-        self._extended_actions(content, (("common_calculate", self._run_strength),
-                                         ("common_resolve", lambda: self._run_strength(True))))
+        self._form_entry(form, 6, t("strength_collision_hp"), self.strength_hp)
+        hp_widgets = form.grid_slaves(row=6)
+        actions = self._extended_actions(content, (("common_calculate", self._run_strength),
+                                                   ("common_resolve", lambda: self._run_strength(True))))
+        for button in actions.winfo_children():
+            if isinstance(button, ttk.Button):
+                button.validation_fields = lambda: [v for k, v in vars(self).items()
+                    if k.startswith('strength_') and isinstance(v, tk.Variable)
+                    and (v is not self.strength_hp or self.strength_task.get() == 'collision')]
         form = self._extended_options(content, 'strength_extra', 'ui_more_options')
         form.columnconfigure(1, weight=1)
-        ttk.Checkbutton(form, text=t("strength_all_out_strong"), variable=self.strength_all_out).grid(row=6, column=0, sticky=tk.W, padx=4)
-        ttk.Checkbutton(form, text=t("strength_mighty_blows"), variable=self.strength_mighty).grid(row=6, column=1, sticky=tk.W, padx=4)
+        strong = ttk.Checkbutton(form, text=t("strength_all_out_strong"), variable=self.strength_all_out)
+        strong.grid(row=6, column=0, sticky=tk.W, padx=4)
+        mighty = ttk.Checkbutton(form, text=t("strength_mighty_blows"), variable=self.strength_mighty)
+        mighty.grid(row=6, column=1, sticky=tk.W, padx=4)
         ttk.Label(form, text=t("strength_scope")).grid(row=7, column=0, sticky=tk.W, padx=4)
         self._strength_scope_map = {t("strength_scope_" + key): key for key in ("lifting", "striking", "total")}
         self.strength_scope_display = tk.StringVar(value=next(label for label, key in self._strength_scope_map.items() if key == self.strength_scope.get()))
@@ -1649,6 +1663,17 @@ class GURPSCalculator:
         ttk.Checkbutton(advanced, text=t('ui_master_prerequisite'), variable=self.strength_master).grid(row=5, column=0, columnspan=2, sticky=tk.W)
         ttk.Checkbutton(advanced, text=t('ui_power_blow_triple'), variable=self.strength_triple).grid(row=6, column=0, columnspan=2, sticky=tk.W)
         self.strength_result_text = self._extended_result(content)
+        def show_task_options(*_args):
+            task = self.strength_task.get()
+            for widget in hp_widgets:
+                if task == 'collision':
+                    widget.grid()
+                else:
+                    widget.grid_remove()
+            for widget in (strong, mighty):
+                widget.state(['!disabled' if task == 'striking' else 'disabled'])
+        trace_while_alive(form, self.strength_task, show_task_options)
+        show_task_options()
 
     def _choice_widget(self, form, canonical, labels):
         from utils.gui_workspace import trace_while_alive
@@ -1962,12 +1987,13 @@ class GURPSCalculator:
         return lines
 
     def _create_vehicles_tab(self):
+        from utils.gui_workspace import CatalogDialog
         content, form = self._extended_form("tab_vehicles", "vehicles_title")
-        # Give both columns a usable width when the optional combat panel is
-        # expanded. Otherwise a wide dropdown can collapse the movement labels.
-        for col in (0, 1):
-            form.columnconfigure(col, weight=1, uniform="vehicle_movement")
         self.vehicle_movement_form = form
+        if self.vehicle_catalog.load_warning:
+            wrap_label(ttk.Label(content, width=1, style='Warning.TLabel',
+                                 text=t('local_data_warning', path=str(self.vehicle_catalog.load_warning))
+                                 )).pack(fill=tk.X, before=form, pady=4)
         if getattr(self.vehicle_session, 'recovered_file', None):
             ttk.Label(content, text=t('ui_session_recovered', path=str(self.vehicle_session.recovered_file)),
                       wraplength=700).pack(fill=tk.X, padx=14)
@@ -1986,12 +2012,26 @@ class GURPSCalculator:
             old_target = old_choices.get(self.vehicle_combat_target.get())
             if old_target is not None and old_target.identifier in by_id:
                 self.vehicle_combat_target.set(by_id[old_target.identifier])
-        ttk.Label(form, text=t("vehicles_vehicle")).grid(row=0, column=0, sticky=tk.W, padx=4)
-        ttk.Combobox(form, textvariable=self.vehicle_selected, values=list(self._vehicle_map), state="readonly").grid(row=0, column=1, sticky=tk.EW, padx=4)
-        self._form_entry(form, 1, t("vehicles_duration"), self.vehicle_duration, kind='float')
-        ttk.Label(form, text=t("vehicles_environment")).grid(row=2, column=0, sticky=tk.W, padx=4)
-        ttk.Combobox(form, textvariable=self.vehicle_environment,
-                     values=tuple(VehicleEngine.TERRAIN_MULTIPLIERS), state="readonly").grid(row=2, column=1, sticky=tk.EW, padx=4)
+        # Do not let the generic catalogue search reserve a third grid column
+        # shared by every row. Labels go above inputs in a narrow viewport.
+        selector = ttk.Frame(form, padding=(4, 2))
+        selector.pack(fill=tk.X)
+        selector.columnconfigure(0, weight=1)
+        title = wrap_label(ttk.Label(selector, text=t("vehicles_vehicle"), width=1))
+        title.grid(row=0, column=0, sticky='ew')
+        box = ttk.Combobox(selector, width=1, textvariable=self.vehicle_selected,
+                           values=tuple(self._vehicle_map), state="readonly")
+        box.catalog_action_inline = False
+        box.catalog_app = self
+        box.catalog_records = lambda: self._vehicle_map
+        box.grid(row=1, column=0, columnspan=2, sticky='ew', pady=(2, 4))
+        ttk.Button(selector, text=t('ui_search'), command=lambda: CatalogDialog(box)).grid(row=0, column=1)
+        fields = self._combat_grid(form, 2)
+        duration = self._supernatural_entry(fields, 'vehicles_duration', self.vehicle_duration, decimal=True)
+        environment = self._supernatural_choice(fields, 'vehicles_environment', self.vehicle_environment,
+            {t('value_' + key): key for key in VehicleEngine.TERRAIN_MULTIPLIERS})
+        self.vehicle_movement_labels = (title, duration.unit_label,
+                                        environment.master.grid_slaves(row=0, column=0)[0])
         movement_actions = self._extended_actions(content, (("common_calculate", self._run_vehicle),
                                                   ('ui_vehicle_editor', lambda: VehicleEditor(self))))
         next(button for button in movement_actions.winfo_children() if isinstance(button, ttk.Button)
@@ -2003,7 +2043,7 @@ class GURPSCalculator:
 
     def _create_social_tab(self):
         content, form = self._extended_form("tab_social", "social_title")
-        ttk.Button(content, text=t('ui_campaign_editor'), command=lambda: CampaignEditor(self)).pack(anchor=tk.W, padx=14, pady=5)
+        ttk.Button(content, text=t('ui_edit_campaign'), command=lambda: CampaignEditor(self)).pack(anchor=tk.W, padx=4, pady=5)
         reaction = ttk.LabelFrame(content, text=t('social_reaction'), padding=8)
         reaction.columnconfigure(1, weight=1)
         reaction.pack(fill=tk.X, before=form, pady=(0, 6))
@@ -2027,7 +2067,7 @@ class GURPSCalculator:
 
     def _create_mass_combat_tab(self):
         content, form = self._extended_form("tab_mass_combat", "mass_title")
-        ttk.Button(content, text=t('ui_campaign_editor'), command=lambda: CampaignEditor(self)).pack(anchor=tk.W, padx=14, pady=5)
+        ttk.Button(content, text=t('ui_edit_campaign'), command=lambda: CampaignEditor(self)).pack(anchor=tk.W, padx=4, pady=5)
         self._form_entry(form, 0, t("mass_attacker_ts"), self.mass_attacker_ts, kind='float')
         self._form_entry(form, 1, t("mass_defender_ts"), self.mass_defender_ts, kind='float')
         self._form_entry(form, 2, t("mass_attacker_strategy"), self.mass_attacker_strategy)
@@ -2037,7 +2077,7 @@ class GURPSCalculator:
         self._form_entry(form, 6, t('mass_attacker_pb'), self.mass_attacker_position)
         self._form_entry(form, 7, t('mass_defender_pb'), self.mass_defender_position)
         ttk.Checkbutton(form, text=t('mass_encounter'), variable=self.mass_encounter).grid(row=8, column=0, columnspan=2, sticky=tk.W)
-        ttk.Button(form, text=t('mass_classes_title'), command=lambda: BattleClassEditor(self)).grid(row=9, column=0, columnspan=2, pady=5)
+        ttk.Button(form, text=t('mass_edit_classes'), command=lambda: BattleClassEditor(self)).grid(row=9, column=0, columnspan=2, pady=5)
         self._mass_choice_displays = []
         for row, side in enumerate(('attacker', 'defender'), 11):
             canonical = getattr(self, 'mass_' + side + '_choice')
@@ -2121,7 +2161,12 @@ class GURPSCalculator:
 
     def _run_strength(self, resolve=False):
         try:
-            profile = StrengthProfile(st=int(self.strength_st.get()), lifting_st=int(self.strength_lifting.get()),
+            task = self.strength_task.get()
+            st = int(self.strength_st.get())
+            hp = self._optional_number(self.strength_hp, int, st) if task == 'collision' else st
+            if min(st, hp) < 1:
+                raise ValueError("invalid_strength_profile")
+            profile = StrengthProfile(st=st, hp=hp, lifting_st=int(self.strength_lifting.get()),
                                       striking_st=int(self.strength_striking.get()), current_fp=int(self.strength_fp.get()),
                                       max_fp=int(self.strength_max_fp.get()), will=int(self.strength_will.get()),
                                       lifting_skill_will=int(self.strength_lifting_skill.get()) if self.strength_lifting_skill.get().strip() else None,
@@ -2133,43 +2178,59 @@ class GURPSCalculator:
                                   use_lifting_skill=profile.lifting_skill_will is not None,
                                   continuous=self.strength_continuous.get(),
                                   sustained_use="carry" if self.strength_carry.get() else "hold",
-                                  mighty_blows=self.strength_mighty.get(), trained_lift=self.strength_trained_lift.get(),
+                                  mighty_blows=task == 'striking' and self.strength_mighty.get(), trained_lift=self.strength_trained_lift.get(),
                                   power_blow=self.strength_power_blow.get(), concentration_seconds=int(self.strength_power_blow_time.get()),
                                   triple_strength=self.strength_triple.get())
             data = StrengthCalculationInput(profile=profile, task=self.strength_task.get(),
                 rules_profile=self.strength_profile.get(), effort=effort, duration_seconds=int(self.strength_duration.get()))
             result = self.strength_calc.resolve(data) if resolve else self.strength_calc.calculate(data)
-            units = UnitSystem(self.result_units.get())
-            lines = [t("strength_valid", value=t("common_yes") if result.valid else t("common_no")),
-                     f"ST: {result.base_st} -> {result.effective_st}",
-                     t("strength_bl_result", value=units.display(result.basic_lift_lb, "pounds")),
-                     t("strength_capacity_result", value=units.display(result.capacity_lb, "pounds")),
-                     f"Thrust / Swing: {result.thrust} / {result.swing}", f"FP: {result.fp_cost}"]
+            errors = list(result.errors)
+            fp_cost = result.fp_cost
+            if task == 'striking':
+                # This is one action: the damage calculation already includes
+                # the cost of Power Blow, Super-Effort and/or Mighty Blows.
+                damage = self.strength_calc.calculate_damage(DamageBonusInput(
+                    profile=profile, rules_profile=data.rules_profile,
+                    effort=replace(effort, power_blow_roll=result.success_roll.get('roll')
+                                   if effort.power_blow and result.success_roll else None),
+                    maneuver="all_out_strong" if self.strength_all_out.get() else "attack"))
+                errors.extend(damage.errors)
+                fp_cost = damage.fp_cost
+            valid_line = t("strength_valid", value=t("common_no") if errors else t("common_yes"))
+            fp_line = t("strength_fp_cost", value=fp_cost)
+            st_line = f"ST: {result.base_st} -> {result.effective_st}"
+            lines = [valid_line]
+            if task == 'collision':
+                hp_line = t("strength_collision_result", value=result.effective_st)
+                lines.append(hp_line)
+                highlights = (hp_line, fp_line)
+            elif task == 'striking':
+                damage_line = t("strength_damage_result", original=damage.original_damage, final=damage.final_damage)
+                lines.extend([st_line, damage_line])
+                highlights = (damage_line, fp_line)
+            else:
+                units = UnitSystem(self.result_units.get())
+                capacity_line = t("strength_capacity_result", value=units.display(result.capacity_lb, "pounds"))
+                lines.extend([st_line, t("strength_bl_result", value=units.display(result.basic_lift_lb, "pounds")),
+                              capacity_line])
+                highlights = (st_line, capacity_line)
+            if task != 'collision':
+                lines.append(f"Thrust / Swing: {result.thrust} / {result.swing}")
+            lines.append(fp_line)
             if result.required_roll_target is not None:
                 lines.append(t("strength_roll_target").format(target=result.required_roll_target))
             if result.success_roll is not None:
                 lines.append(t("strength_success", value=t("common_yes") if result.success_roll["success"] else t("common_no")))
-            if effort.power_blow and result.success_roll is None:
+            if effort.power_blow and result.valid and result.success_roll is None:
                 lines.append(t('ui_power_blow_preview'))
             for interval in result.intervals:
                 lines.append(t('ui_strength_interval', index=interval['index'], seconds=interval['seconds'],
                                target=interval['target'], fp=interval['fp_cost'],
                                success=t('common_yes') if interval['success'] else t('common_no')))
-            damage = self.strength_calc.calculate_damage(DamageBonusInput(
-                profile=profile, rules_profile=self.strength_profile.get(),
-                effort=EffortOption(super_effort_levels=effort.super_effort_levels,
-                                    super_effort_scope=effort.super_effort_scope, mighty_blows=effort.mighty_blows,
-                                    power_blow=effort.power_blow, triple_strength=effort.triple_strength,
-                                    concentration_seconds=effort.concentration_seconds,
-                                    power_blow_roll=result.success_roll.get('roll') if effort.power_blow and result.success_roll else None),
-                maneuver="all_out_strong" if self.strength_all_out.get() else "attack"))
-            damage_line = t("strength_damage_result", original=damage.original_damage, final=damage.final_damage)
-            lines += [damage_line,
-                      t("strength_errors", value=self._format_errors(result.errors + damage.errors))]
-            highlights = ()
-            if result.valid:
-                highlights = ((damage_line, lines[1]) if data.task == "striking" and damage.valid else
-                              (lines[1], lines[3]))
+            errors_line = t("strength_errors", value=self._format_errors(errors))
+            lines.append(errors_line)
+            if errors:
+                highlights = (valid_line, errors_line)
             self._show_result(self.strength_result_text, lines, highlights=highlights)
         except ValueError as exc:
             self._show_result(self.strength_result_text, [t("strength_errors", value=str(exc))])
@@ -2227,7 +2288,8 @@ class GURPSCalculator:
         if not maintain:
             fields.extend((self.magic_cost_override, self.magic_time_override))
             spell = self._magic_map.get(self.magic_spell.get())
-            if self.magic_resisted.get() or (spell is not None and spell.requires_resistance):
+            if (not self.magic_waives_resistance.get()
+                    and (self.magic_resisted.get() or (spell is not None and spell.requires_resistance))):
                 fields.append(self.magic_resistance)
         return fields
 
@@ -2235,11 +2297,36 @@ class GURPSCalculator:
         fields = [self.power_skill, self.power_level, self.power_distance, self.power_talent, self.power_repeats,
                   *self._supernatural_resource_fields("power")]
         ability = self._psi_map.get(self.power_psi.get())
-        if self.power_resisted.get() or (ability is not None and ability.resist_attribute):
+        if self._psi_needs_resistance(ability):
             fields.append(self.power_resistance)
         if ability is not None and ability.operational_model == "mental_surgery":
             fields.append(self.power_disadvantage_points)
         return fields
+
+    def _psi_needs_resistance(self, ability):
+        if ability is not None and ability.operational_model == 'mental_surgery' and self.power_target_willing.get():
+            return False
+        return self.power_resisted.get() or (ability is not None and bool(ability.resist_attribute))
+
+    def _present_supernatural(self, box, result, lines):
+        lines.extend(self._supernatural_lines(result))
+        highlights = ()
+        if result.roll:
+            roll = result.roll
+            outcome = 'success' if roll['success'] else 'failure'
+            if roll['critical_success'] or roll['critical_failure']:
+                outcome = 'critical_' + outcome
+            headline = t('supernatural_outcome', roll=roll['roll'], target=result.effective_skill,
+                         outcome=t('gm_dice_check_' + outcome))
+            lines.append(headline)
+            highlights = (headline,)
+            if result.resistance and result.resistance.resisted is not None:
+                resistance = t('supernatural_resisted', value=t('common_yes' if result.resistance.resisted else 'common_no'))
+                lines.append(resistance)
+                highlights += (resistance,)
+        elif result.errors:
+            highlights = (f"{t('summary_errors')}: {self._format_errors(result.errors)}",)
+        self._show_result(box, lines, highlights=highlights)
 
     def _supernatural_lines(self, result):
         lines = self._resistance_lines(result)
@@ -2334,7 +2421,8 @@ class GURPSCalculator:
                                 skill=int(self.magic_skill.get()), distance_yards=self._optional_number(self.magic_distance, float, 0),
                                 area_radius_yards=self._optional_number(self.magic_radius, float, 1),
                                 resources=self._supernatural_pool("magic"), size_modifier=int(self.magic_size.get()),
-                                resistance=None if maintain else self._resistance_input("magic", spell.requires_resistance),
+                                resistance=None if maintain or self.magic_waives_resistance.get() else
+                                    self._resistance_input("magic", spell.requires_resistance),
                                 ceremony=getattr(self, '_magic_ceremony', None), is_mage=self.magic_is_mage.get(),
                                 target_visible=self.magic_visible.get(), custom_modifier=int(self.magic_mod.get()),
                                 mana_level=self.magic_mana.get(), maintenance_cycles=int(self.magic_cycles.get()),
@@ -2359,7 +2447,7 @@ class GURPSCalculator:
                 lines.append(t("magic_duration_result", seconds=result.duration_seconds))
             if result.errors:
                 lines.append(f"Errors: {self._format_errors(result.errors)}")
-            self._show_result(self.magic_result_text, lines + self._supernatural_lines(result))
+            self._present_supernatural(self.magic_result_text, result, lines)
         except (ValueError, OverflowError, KeyError):
             self._show_result(self.magic_result_text, [t("supernatural_invalid_input")])
 
@@ -2382,7 +2470,8 @@ class GURPSCalculator:
             data = PsiUseInput(
                 ability, skill=int(self.power_skill.get()), level=int(self.power_level.get()),
                 distance_yards=self._optional_number(self.power_distance, float, 0), resources=self._supernatural_pool("power"),
-                resistance=self._resistance_input("power", bool(ability.resist_attribute)), contact=self.power_contact.get(),
+                resistance=self._resistance_input("power", True) if self._psi_needs_resistance(ability) else None,
+                contact=self.power_contact.get(),
                 talent=int(self.power_talent.get()), repeated_attempts=int(self.power_repeats.get()),
                 repeat_cost_due=self.power_repeat_cost.get(), target_living_sapient=self.power_living_target.get(),
                 target_willing=self.power_target_willing.get(), target_restrained=self.power_target_restrained.get(),
@@ -2402,7 +2491,7 @@ class GURPSCalculator:
                 lines.append(f"Roll: {result.roll['roll']} · {self._format_roll(result.roll)}")
             if result.errors:
                 lines.append(f"Errors: {self._format_errors(result.errors)}")
-            self._show_result(self.powers_result_text, lines + self._supernatural_lines(result))
+            self._present_supernatural(self.powers_result_text, result, lines)
         except (ValueError, OverflowError, KeyError):
             self._show_result(self.powers_result_text, [t("supernatural_invalid_input")])
 
@@ -2421,7 +2510,7 @@ class GURPSCalculator:
                 f"{t('summary_valid')}: {t('common_yes' if result.valid else 'common_no')}",
                 f"{t('summary_speed')}: {units.display(result.initial_speed, 'yards_per_second')} → {units.display(result.final_speed, 'yards_per_second')}",
                 f"{t('summary_distance')}: {units.display(result.distance_yards, 'yards')}",
-                f"{t('summary_fuel')}: {result.fuel_used} h",
+                f"{t('summary_fuel')}: {result.fuel_used:.6g} h",
                 f"{t('summary_delta-v')}: {units.display(result.delta_v_used_mps, 'miles_per_second')}",
                 f"{t('summary_errors')}: {self._format_errors(result.errors)}"])
         except ValueError:
@@ -2441,7 +2530,7 @@ class GURPSCalculator:
                 raise ValueError('invalid_vehicle_movement')
             units = UnitSystem(self.result_units.get())
             preview = t('ui_vehicle_preview', speed=units.display(result.final_speed, 'yards_per_second'),
-                        fuel=result.fuel_used, time=result.travel_time_seconds)
+                        fuel=f'{result.fuel_used:.6g}', time=f'{result.travel_time_seconds:.6g}')
             if messagebox.askyesno(t('ui_vehicle_apply'), preview, parent=self.root):
                 self.vehicle_session.apply_movement(identifier, result, state, snapshot)
                 self._pending_vehicle_movement = None
@@ -2653,7 +2742,9 @@ class GURPSCalculator:
     def _undo_mass_campaign(self):
         try:
             if messagebox.askyesno(t('ui_campaign_undo'), t('ui_campaign_undo_confirm'), parent=self.root):
-                self.campaign_session.undo()
+                if not self.campaign_session.undo():
+                    self._show_result(self.mass_result_text, [t('mass_nothing_to_undo')])
+                    return
                 self._pending_mass_round = None
                 self._sync_mass_fields()
                 self._show_result(self.mass_result_text, [t('mass_campaign_restored')])
@@ -2701,7 +2792,7 @@ class GURPSCalculator:
             result = self.knockback_calc.calculate_knockback(
                 damage_type=self.kb_damage_type.get(),
                 basic_damage=self.kb_basic_damage.get(),
-                target_st=self.kb_target_st.get(),
+                target_st=None if self.kb_use_hp.get() else self.kb_target_st.get(),
                 target_hp=self.kb_target_hp.get(),
                 target_dr=self.kb_target_dr.get(),
                 perfect_balance=self.kb_perfect_balance.get()
@@ -2742,7 +2833,7 @@ class GURPSCalculator:
             kb_result = self.knockback_calc.calculate_knockback(
                 damage_type=self.kb_damage_type.get(),
                 basic_damage=self.kb_basic_damage.get(),
-                target_st=self.kb_target_st.get(),
+                target_st=None if self.kb_use_hp.get() else self.kb_target_st.get(),
                 target_hp=self.kb_target_hp.get(),
                 target_dr=self.kb_target_dr.get(),
                 perfect_balance=self.kb_perfect_balance.get()
@@ -3024,8 +3115,8 @@ class GURPSCalculator:
     def _refresh_session_summary(self, sync_fields=True):
         actor = self.combat_session.combatants[self.session_actor_key]
         target = self.combat_session.combatants[self.session_target_key]
-        actor_conditions = ", ".join(actor.conditions) or t("session_no_conditions")
-        target_conditions = ", ".join(target.conditions) or t("session_no_conditions")
+        actor_conditions = ", ".join(map(condition_text, actor.conditions)) or t("session_no_conditions")
+        target_conditions = ", ".join(map(condition_text, target.conditions)) or t("session_no_conditions")
         self.session_summary.set(t(
             "session_summary", actor=actor.name, actor_hp=actor.current_hp, actor_max=actor.max_hp,
             actor_conditions=actor_conditions, target=target.name, target_hp=target.current_hp,
@@ -3059,6 +3150,12 @@ class GURPSCalculator:
             if hasattr(self, "injury_result_text"):
                 lines = [t("session_time_advanced", seconds=seconds)]
                 for item in results:
+                    if item.get("kind") == "mortal_wound":
+                        status = ("dead" if not item["success"] else
+                                  "incapacitated" if item["critical_success"] else "mortal_wound")
+                        lines.append(t("session_mortal_check", name=self.combat_session.combatants[item["combatant"]].name,
+                                       target=item["target"], roll=item["roll"], state=t("injury_state_" + status)))
+                        continue
                     lines.append(t(
                         "session_bleeding_result", combatant=self.combat_session.combatants[item["combatant"]].name,
                         location=t("injury_location_" + item["location"]), roll=item["roll"],
@@ -3307,7 +3404,7 @@ class GURPSCalculator:
             attacker_posture_modifier=attacker_posture, target_posture_modifier=target_posture,
             new_posture=self.melee_new_posture_key,
             target_aware=self.melee_target_aware.get(), defense_type=self.melee_defense_key,
-            defense_score=self._session_defense(target, self.melee_target_aware.get() and not target.unconscious
+            defense_score=self._session_defense(target, self.melee_target_aware.get() and not target.incapacitated
                                                 and self.melee_maneuver_key not in {"evaluate", "feint", "ready", "change_posture", "do_nothing"}),
             retreat=self.melee_retreat_key,
             optional_injury_rules=self._optional_injury_rules(),
@@ -3356,7 +3453,10 @@ class GURPSCalculator:
                         penetrating=injury["penetrating_damage"], injury=injury["injury"],
                     ))
             for pending in result.pending_effects:
-                if pending["kind"] == "feint" and "contest" in pending:
+                if pending["kind"] in {"turn_consciousness", "defense_consciousness"}:
+                    lines.append(t("injury_" + pending["kind"], roll=pending["roll"], target=pending["target"],
+                                   success=t("common_yes") if pending["success"] else t("common_no")))
+                elif pending["kind"] == "feint" and "contest" in pending:
                     contest = pending["contest"]
                     lines.append(t(
                         "melee_feint_result", actor_roll=contest["actor"]["roll"],
@@ -3453,7 +3553,7 @@ class GURPSCalculator:
                 profile=self.melee_profile_key,
                 skill=self._optional_number(self.melee_skill, int, actor.dx),
                 resistance=self._optional_number(self.melee_grapple_resistance, int),
-                defense_score=self._session_defense(target, target.aware and
+                defense_score=self._session_defense(target, target.aware and not target.incapacitated and
                                                     self.melee_grapple_action_key in {"grapple", "shove"}),
                 defense_type=self.melee_defense_key,
                 location=self.melee_location_key,
@@ -3490,7 +3590,11 @@ class GURPSCalculator:
             if result.damage:
                 lines.append(t("grapple_damage_result", value=result.damage.injury))
             for pending in result.pending_effects:
-                lines.append(t("melee_pending_effect", value=pending["kind"]))
+                if pending["kind"] in {"turn_consciousness", "defense_consciousness"}:
+                    lines.append(t("injury_" + pending["kind"], roll=pending["roll"], target=pending["target"],
+                                   success=t("common_yes") if pending["success"] else t("common_no")))
+                else:
+                    lines.append(t("melee_pending_effect", value=pending["kind"]))
             lines.append(t("common_references") + " " + "; ".join(
                 "{} p.{}".format(ref.source, ref.page) for ref in result.references
             ))
@@ -3651,6 +3755,11 @@ class GURPSCalculator:
                 lines.append(t("injury_blunt_trauma_result", value=result.blunt_trauma))
             if result.major_wound:
                 lines.append(t("injury_major_wound"))
+            for status in ("dead", "mortal_wound"):
+                if status in result.state_delta.add_conditions:
+                    label = t("injury_state_" + status)
+                    lines.append(label)
+                    self.injury_result_text.oficina_highlights = (label, final_line)
             if result.crippling:
                 lines.append(t("injury_crippling", location=t("injury_location_" + data.packet.hit_location)))
             if result.dismemberment:
@@ -3666,7 +3775,9 @@ class GURPSCalculator:
                         target=check.get("target", t("injury_manual_resolution")),
                     ))
             if result.notes:
-                lines.append(t("common_notes") + " " + ", ".join(result.notes))
+                lines.append(t("common_notes") + " " + ", ".join(
+                    t("injury_consciousness_on_active_turn") if n == "consciousness_on_active_turn" else n
+                    for n in result.notes))
             lines.append(t("common_references") + " " + "; ".join(
                 "{} p.{}".format(ref.source, ref.page) for ref in result.references
             ))

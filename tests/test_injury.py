@@ -35,13 +35,14 @@ class InjuryEngineTests(unittest.TestCase):
         packet = DamagePacket(damage, damage_type, **changes)
         return self.engine.calculate(InjuryInput(packet, target_state, profile=profile, optional_rules=optional))
 
-    def test_armor_divisor_rounds_effective_dr_up(self):
+    def test_armor_divisor_rounds_effective_dr_down_b378(self):
         armored = target(armor=ArmorLoadout(natural_dr=5))
         result = self.calculate(9, "pi+", target=armored, armor_divisor=2)
-        self.assertEqual(result.effective_dr, 3)
-        self.assertEqual(result.penetrating_damage, 6)
-        self.assertEqual(result.injury, 9)
-        self.assertEqual(result.rounding[0]["operation"], "ceil")
+        self.assertEqual(result.effective_dr, 2)
+        self.assertEqual(result.penetrating_damage, 7)
+        self.assertEqual(result.injury, 10)
+        self.assertEqual(result.rounding[0]["operation"], "floor")
+        self.assertEqual(self.calculate(8, target=target(armor=ArmorLoadout(natural_dr=1)), armor_divisor=2).effective_dr, 0)
 
     def test_split_dr_and_direction_are_intrinsic_properties(self):
         armor = ArmorRecord(
@@ -145,6 +146,20 @@ class InjuryEngineTests(unittest.TestCase):
         )
         self.assertTrue(enabled.state_delta.wounds[0].bleeding)
 
+    def test_first_marginal_death_failure_incapacitates_and_further_failure_kills(self):
+        for roll in (13, 14, 15):
+            with self.subTest(roll=roll):
+                state = target(ht=12)
+                r = self.engine.resolve(InjuryInput(DamagePacket(20,"cr"),state),
+                                        death_rolls=[roll], knockdown_roll=3)
+                self.assertEqual("mortal_wound" in r.state_delta.add_conditions, roll < 15)
+                self.assertEqual(bool(r.state_delta.set_dead), roll == 15)
+                self.assertFalse(any(c["kind"] == "consciousness" for c in r.checks))
+        state = target(ht=12, current_hp=-10, conditions=["mortal_wound"])
+        repeat = self.engine.resolve(InjuryInput(DamagePacket(10, "cr"), state), death_rolls=[13], knockdown_roll=3)
+        self.assertTrue(repeat.state_delta.set_dead)
+        self.assertIn("mortal_wound", repeat.state_delta.remove_conditions)
+
     def test_expanded_locations_require_non_basic_profile(self):
         self.assertIn("expanded_hit_location_outside_profile", self.calculate(4, "cut", hit_location="jaw").errors)
         self.assertTrue(self.calculate(4, "cut", hit_location="jaw", profile="realistic").valid)
@@ -184,6 +199,44 @@ class InjuryEngineTests(unittest.TestCase):
 
 
 class CombatSessionTests(unittest.TestCase):
+    def test_consciousness_only_for_active_turns_at_current_hp_no_partial_commit_on_collapse(self):
+        s = CombatSession.new()
+        a,b = s.selected_pair()
+        s.combatants[a].current_hp = -10
+        s.combatants[a].ht = 12
+        original = s.to_dict()
+        with patch("calculators.injury.roll_3d6", side_effect=AssertionError("unexpected random roll")):
+            s.apply(a, b, StateDelta(), advance_action=False)
+            s.apply_action(a, b, StateDelta(), StateDelta(do_nothing=True))
+            self.assertIn("resting_without_defense", s.combatants[a].conditions)
+            s.apply_action(a, b, StateDelta(), consciousness_roll=11)
+            self.assertNotIn("resting_without_defense", s.combatants[a].conditions)
+            e = s.apply_action(a,b,StateDelta(hp_change=-1),StateDelta(fp_change=-1),consciousness_roll=12)
+            self.assertEqual(e.label, "turn_collapse")
+            self.assertEqual((s.combatants[b].current_hp, s.combatants[a].current_fp), (10, 10))
+            self.assertTrue(s.combatants[a].unconscious)
+            with self.assertRaisesRegex(ValueError, "actor_incapacitated"):
+                s.apply_action(a,b,StateDelta())
+        while s.undo():
+            pass
+        self.assertEqual(s.to_dict(),original)
+
+    def test_mortal_condition_survives_reload_and_half_hour_checks(self):
+        for roll, terminal in ((11,"dead"),(10,"mortal_wound"),(3,"incapacitated")):
+            with self.subTest(roll=roll):
+                s = CombatSession.new()
+                a,b = s.selected_pair()
+                s.apply(a,b,StateDelta(add_conditions=["mortal_wound"]),advance_action=False)
+                s.combatants[b].mortal_seconds=1740
+                s = CombatSession.from_dict(s.to_dict())
+                before = s.to_dict()
+                checks = s.advance_time(60,mortal_rolls={b:roll})
+                self.assertIn(terminal,s.combatants[b].conditions)
+                self.assertTrue(s.combatants[b].incapacitated)
+                self.assertEqual(checks[0]["roll"],roll)
+                self.assertTrue(s.undo())
+                self.assertEqual(s.to_dict(),before)
+
     def test_apply_is_explicit_advances_actor_and_can_undo(self):
         session = CombatSession.new()
         session.apply("combatant_a", "combatant_b", StateDelta(hp_change=-3, shock=3), "hit")

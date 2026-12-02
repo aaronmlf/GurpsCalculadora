@@ -209,6 +209,27 @@ class GMDiceGuiTests(unittest.TestCase):
             self.assertIn('Vencedor: Participante B (margem 2)', dialog.output['text'])
             self.assertIn('margem: -3', dialog.output['text'])
 
+    def test_large_font_contest_winner_fits_scrollable_body(self):
+        app = self.app
+        app.root.geometry('800x600')
+        app.ui_preferences['font_size'] = 18
+        for lang in ('pt_BR', 'en_US'):
+            app._change_language(lang)
+            app.choose_tool(15)
+            dialog = app.gm_dice_panel.open_check(True)
+            dialog.geometry('470x390')
+            app.root.update()
+            dialog.targets[0].set('20')
+            dialog.targets[1].set('12')
+            with patch('utils.gm_dice_ui.roll_3d6', side_effect=[(17,[5,6,6]), (10,[3,3,4])]):
+                dialog.roll_button.invoke()
+            app.root.update()
+            self.assertIn(' B ', dialog.output['text'].splitlines()[0])
+            self.assertGreaterEqual(dialog.output.winfo_height(), dialog.output.winfo_reqheight())
+            self.assertLess(dialog.output.winfo_rooty(), dialog.canvas.winfo_rooty()+dialog.canvas.winfo_height()-20)
+            self.assertTrue(dialog.roll_button.winfo_viewable())
+            dialog.destroy()
+
     def test_save_error_keeps_completed_roll_and_can_retry_same_expression(self):
         app = self.app
         panel = app.gm_dice_panel

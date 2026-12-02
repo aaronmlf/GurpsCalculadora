@@ -383,6 +383,31 @@ class UnitGuiTests(unittest.TestCase):
         app.root.update()
         self.assertTrue(app.notebook.winfo_ismapped())
 
+    def test_mortal_wound_preview_and_confirmation_in_both_languages(self):
+        from utils.i18n import t
+        app = self.app
+        for lang in ('pt_BR', 'en_US'):
+            with self.subTest(lang=lang):
+                app._change_language(lang)
+                app.choose_tool(7)
+                target = app.combat_session.combatants[app.session_target_key]
+                app.injury_basic_damage.set('20')
+                app.injury_damage_type.set('cr')
+                app.injury_target_ht.set('12')
+                app.injury_target_hp.set('10')
+                app.injury_natural_dr.set('0')
+                # Immediate tests: knockdown succeeds, death fails by one.
+                with patch('calculators.injury.roll_3d6', side_effect=[(3, [1,1,1]), (13, [4,4,5])]):
+                    app._run_injury('resolve')
+                app.root.update()
+                self.assertIn(t('injury_state_mortal_wound'), app.injury_result_text.summary_label.cget('text'))
+                self.assertFalse(target.incapacitated)
+                with patch('utils.gui_hub.messagebox.askyesno',return_value=True):
+                    app._apply_injury_result()
+                self.assertFalse(app.combat_session.combatants[app.session_target_key].dead)
+                self.assertIn(t('injury_state_mortal_wound'), app.session_summary.get())
+                self.assertTrue(app.combat_session.undo())
+
     def test_session_preview_cancel_and_stale_never_mutate(self):
         from calculators.injury import StateDelta
         from utils.gui_hub import remember_session, confirm_session, session_window

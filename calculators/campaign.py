@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 import unicodedata
 
 from calculators.injury import RuleReference
+from calculators.contests import quick_contest
 from calculators.battle_modifiers import class_superiority, position_after_round
 from calculators.battle_end import battle_end
 from utils.dice_roller import evaluate_success_roll, roll_3d6
@@ -321,17 +322,14 @@ class SocialEngineeringEngine:
         if aroll is None:
             aroll = roll_3d6()[0]
         actor_result = evaluate_success_roll(actor_target, aroll)
-        target_result = None
-        margin = int(actor_result["margin"]) if actor_result["success"] else -int(actor_result["margin"])
-        success = bool(actor_result["success"])
         # B359: even ordinary Influence is a Quick Contest, not a lone skill roll.
         troll = target_roll if target_roll is not None else data.target_roll
         if troll is None:
             troll = roll_3d6()[0]
         target_result = evaluate_success_roll(resistance, troll)
-        opposing = resistance - troll
-        margin = actor_target - aroll - opposing
-        success = margin > 0
+        contest = quick_contest(actor_target, resistance, aroll, troll)
+        margin = contest.attacker_margin - contest.defender_margin
+        success = contest.winner == 'attacker'
         band = ("very_good" if skill_key == "sex_appeal" else "good") if success else "bad"
         pending = [{"kind": "gm_social_consequence", "skill": skill_key, "margin": margin}]
         if skill_key == "diplomacy":

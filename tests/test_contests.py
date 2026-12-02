@@ -6,6 +6,26 @@ from calculators.powers import PsiUseInput, PsiAbilityRecord, PsionicEngine
 
 
 class ContestTests(unittest.TestCase):
+    def test_automatic_failures_never_beat_a_success_on_either_side(self):
+        for attacking, defending in ((20, 12), (12, 20), (30, 30), (10, 10)):
+            for x in range(3, 19):
+                for y in range(3, 19):
+                    left, right = x <= min(16, attacking), y <= min(16, defending)
+                    if left != right:
+                        result = quick_contest(attacking, defending, x, y)
+                        self.assertEqual(result.winner, 'attacker' if left else 'defender')
+                        self.assertGreater(result.margin_of_victory, 0)
+
+    def test_influence_uses_same_winner_as_dice(self):
+        from calculators.campaign import CharacterSocialProfile, InfluenceInput, SocialEngineeringEngine
+        data = InfluenceInput(CharacterSocialProfile('a','A',skills={'Diplomacy':20}),
+                              CharacterSocialProfile('b','B',will=10), 'Diplomacy')
+        for die in (17, 18):
+            result = SocialEngineeringEngine().resolve_influence(data, die, 10)
+            self.assertFalse(result.success)
+            self.assertLess(result.margin, 0)
+            self.assertEqual(result.reaction_band, 'bad')
+
     def test_rule_of_16_examples_b349(self):
         for resistance, expected in ((10, 16), (16, 16), (17, 17), (18, 18), (20, 18)):
             self.assertEqual(supernatural_target(18, resistance), expected)
